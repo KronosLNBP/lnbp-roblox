@@ -4,6 +4,9 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Config = require(ReplicatedStorage.Shared.Config)
+local Venues = require(ReplicatedStorage.Shared.Venues)
+
+type Venue = Venues.Venue
 
 local L = Config.COURT_LENGTH
 local W = Config.COURT_WIDTH
@@ -64,20 +67,20 @@ local function arc(center: Vector2, radius: number, a0: number, a1: number, segm
 	end
 end
 
-local function buildFloor(model: Model)
+local function buildFloor(model: Model, venue: Venue?)
 	-- Zona exterior (apron) y duela.
 	part({
 		Name = "Apron",
 		Size = Vector3.new(L + 40, 2, W + 30),
 		CFrame = CFrame.new(0, -1.05, 0),
-		Color = Color3.fromRGB(40, 44, 52),
+		Color = if venue then venue.apron else Color3.fromRGB(40, 44, 52),
 		Material = Enum.Material.Concrete,
 	}, model)
 	part({
 		Name = "Duela",
 		Size = Vector3.new(L + 8, 2, W + 8),
 		CFrame = CFrame.new(0, -1, 0),
-		Color = WOOD,
+		Color = if venue then venue.wood else WOOD,
 		Material = Enum.Material.WoodPlanks,
 	}, model)
 
@@ -285,8 +288,12 @@ local function buildHoop(model: Model, s: number): Hoop
 	}
 end
 
-local function buildStands(model: Model)
-	local rows = 6
+local function standRows(venue: Venue): number
+	return math.clamp(math.round(venue.capacity / 900), 4, 10)
+end
+
+local function buildStands(model: Model, venue: Venue)
+	local rows = standRows(venue)
 	for _, side in { -1, 1 } do
 		for row = 0, rows - 1 do
 			local depth = 3
@@ -296,32 +303,94 @@ local function buildStands(model: Model)
 				Name = "Grada",
 				Size = Vector3.new(L + 10, height, depth),
 				CFrame = CFrame.new(0, height / 2, z),
-				Color = if row % 2 == 0 then Color3.fromRGB(0, 70, 140) else Color3.fromRGB(200, 30, 40),
+				Color = if row % 2 == 0 then venue.standsA else venue.standsB,
 				Material = Enum.Material.SmoothPlastic,
 			}, model)
 		end
 	end
 end
 
-local function buildLighting()
+-- Muros, techo y letreros con el nombre de la sede.
+local function buildArena(model: Model, venue: Venue)
+	local rows = standRows(venue)
+	local halfZ = W / 2 + 7 + rows * 3 + 3
+	local halfX = L / 2 + 25
+	local height = 55
+	local wallProps: { [string]: any } = {
+		Color = venue.walls,
+		Material = Enum.Material.Concrete,
+	}
+	for _, s in { -1, 1 } do
+		local wz = table.clone(wallProps)
+		wz.Name = "Muro"
+		wz.Size = Vector3.new(halfX * 2 + 2, height, 2)
+		wz.CFrame = CFrame.new(0, height / 2, s * halfZ)
+		part(wz, model)
+		local wx = table.clone(wallProps)
+		wx.Name = "Muro"
+		wx.Size = Vector3.new(2, height, halfZ * 2 + 2)
+		wx.CFrame = CFrame.new(s * halfX, height / 2, 0)
+		part(wx, model)
+	end
+	part({
+		Name = "Techo",
+		Size = Vector3.new(halfX * 2 + 2, 2, halfZ * 2 + 2),
+		CFrame = CFrame.new(0, height + 1, 0),
+		Color = venue.walls,
+		Material = Enum.Material.DiamondPlate,
+	}, model)
+
+	-- Letrero con el nombre de la sede en cada muro de fondo.
+	for _, s in { -1, 1 } do
+		local sign = part({
+			Name = "LetreroSede",
+			Size = Vector3.new(0.2, 8, 60),
+			CFrame = CFrame.new(s * (halfX - 1.2), 22, 0),
+			Color = venue.standsA,
+			Material = Enum.Material.SmoothPlastic,
+			CanCollide = false,
+		}, model)
+		local gui = Instance.new("SurfaceGui")
+		gui.Face = if s == 1 then Enum.NormalId.Left else Enum.NormalId.Right
+		gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+		gui.PixelsPerStud = 20
+		gui.Parent = sign
+		local label = Instance.new("TextLabel")
+		label.Size = UDim2.fromScale(1, 1)
+		label.BackgroundTransparency = 1
+		label.TextScaled = true
+		label.Font = Enum.Font.GothamBlack
+		label.Text = string.upper(venue.name) .. " · " .. string.upper(venue.city)
+		local lum = 0.299 * venue.standsA.R + 0.587 * venue.standsA.G + 0.114 * venue.standsA.B
+		label.TextColor3 = if lum > 0.6 then Color3.fromRGB(20, 20, 20) else Color3.new(1, 1, 1)
+		label.Parent = gui
+	end
+end
+
+local function buildLighting(venue: Venue)
 	local Lighting = game:GetService("Lighting")
 	Lighting.ClockTime = 20
 	Lighting.Brightness = 2
-	Lighting.Ambient = Color3.fromRGB(120, 120, 130)
-	Lighting.OutdoorAmbient = Color3.fromRGB(140, 140, 150)
+	Lighting.Ambient = venue.ambient
+	Lighting.OutdoorAmbient = venue.ambient
 end
 
-function Court.build(): { Hoop }
-	local existing = workspace:FindFirstChild("CanchaLNBP")
+-- Construye una cancha completa. Con sede: gradas, muros, techo, letreros
+-- y punto de aparición. Sin sede (práctica): solo cancha y aros.
+function Court.build(name: string, offset: Vector3, venue: Venue?): { Hoop }
+	local existing = workspace:FindFirstChild(name)
 	if existing then
 		existing:Destroy()
 	end
 	local model = Instance.new("Model")
-	model.Name = "CanchaLNBP"
+	model.Name = name
 
-	buildFloor(model)
+	buildFloor(model, venue)
 	buildLines(model)
-	buildStands(model)
+	if venue then
+		buildStands(model, venue)
+		buildArena(model, venue)
+	end
 	local hoops = { buildHoop(model, -1), buildHoop(model, 1) }
 
 	-- Luces sobre la cancha
@@ -329,7 +398,7 @@ function Court.build(): { Hoop }
 		local lamp = part({
 			Name = "Lampara",
 			Size = Vector3.new(4, 0.5, 4),
-			CFrame = CFrame.new(x, 45, 0),
+			CFrame = CFrame.new(x, 50, 0),
 			Color = Color3.fromRGB(255, 255, 240),
 			Material = Enum.Material.Neon,
 			CanCollide = false,
@@ -340,6 +409,16 @@ function Court.build(): { Hoop }
 		light.Angle = 120
 		light.Brightness = 3
 		light.Parent = lamp
+	end
+
+	if not venue then
+		model.WorldPivot = CFrame.identity
+		model:PivotTo(CFrame.new(offset))
+		for _, hoop in hoops do
+			hoop.rimCenter += offset
+		end
+		model.Parent = workspace
+		return hoops
 	end
 
 	local spawn = Instance.new("SpawnLocation")
@@ -353,8 +432,13 @@ function Court.build(): { Hoop }
 	spawn.Duration = 0
 	spawn.Parent = model
 
+	model.WorldPivot = CFrame.identity
+	model:PivotTo(CFrame.new(offset))
+	for _, hoop in hoops do
+		hoop.rimCenter += offset
+	end
 	model.Parent = workspace
-	buildLighting()
+	buildLighting(venue)
 	return hoops
 end
 

@@ -17,9 +17,25 @@ medidas FIBA, los aros, el balón, el marcador y el menú de equipos.
   Mineros de Zacatecas, Panteras de Aguascalientes, Santos del Potosí y
   Soles de Mexicali. Se editan en `src/shared/Teams.luau`.
 - **Menú principal**: al entrar ves la cancha desde una cámara que gira, con
-  botones para Jugar, Elegir equipo (con vista previa de colores y de qué
-  lado jugarías) y Cómo jugar, más una tarjeta con el partido en curso. El
-  botón *Menú* en el juego lo vuelve a abrir.
+  botones para Jugar, Práctica, Elegir equipo (con vista previa de colores y
+  de qué lado jugarías), Sedes, Estadísticas, Ajustes y Cómo jugar, más una
+  tarjeta con el partido en curso. El botón *Menú* en el juego lo vuelve a
+  abrir.
+- **Sedes**: Arena Mobil (Monterrey), Gimnasio Olímpico Juan de la Barrera
+  (CDMX), Gimnasio Manuel Bernardo Aguirre (Chihuahua), Domo de la Feria
+  (León), Auditorio PSF (Mexicali), Arena Astros (Guadalajara) y Polifórum
+  Benito Juárez (Cancún). Cada una cambia colores del piso, gradas, muros y
+  letreros, y el tamaño de las gradas va según su aforo. Si nadie elige sede,
+  se juega en la casa del equipo local. Se editan en `src/shared/Venues.luau`.
+- **Práctica**: una cancha aparte con balones propios que cuenta aciertos,
+  porcentaje y racha.
+- **Estadísticas**: de carrera (partidos, ganados, puntos, triples, robos,
+  porcentaje de tiro y de práctica) y del partido en curso por jugador. Se
+  guardan con DataStore; en Studio activa *Game Settings > Security > Enable
+  Studio Access to API Services* para que se guarden al probar.
+- **Ajustes**: volumen de efectos y de música, y mostrar u ocultar la ayuda
+  de controles. Para música de fondo pon un ID de audio en `MUSIC_ID` dentro
+  de `src/shared/Config.luau`.
 - **Partido**: el primer equipo elegido es Local y el segundo Visitante. Tu
   personaje se viste con los colores del equipo y la pintura de cada canasta
   se tiñe del color del equipo.
@@ -63,12 +79,15 @@ Para probar con dos equipos usa *Test > Clients and Servers* con 2 jugadores.
 default.project.json         Mapa de Rojo hacia Studio
 src/shared/   -> ReplicatedStorage.Shared
   Teams.luau                 Equipos LNBP (nombre, ciudad, colores)
-  Config.luau                Medidas de la cancha y reglas
+  Venues.luau                Sedes (nombre, ciudad, colores, aforo)
+  Config.luau                Medidas de la cancha, reglas y música
 src/server/   -> ServerScriptService.Server
-  Court.luau                 Construye la cancha
-  Main.server.luau           Partido, balón, tiros, robos, marcador
+  Court.luau                 Construye la cancha y cada sede
+  Stats.luau                 Estadísticas y ajustes guardados (DataStore)
+  Main.server.luau           Partido, práctica, balones, tiros, robos, marcador
 src/client/   -> StarterPlayer.StarterPlayerScripts.Client
   Menu.client.luau           Menú principal y selección de equipo
-  Hud.client.luau            Marcador y anuncios
+  Hud.client.luau            Marcador, anuncios y panel de práctica
+  Sound.luau / Audio.client.luau  Efectos de sonido y música
   Controls.client.luau       Barra de tiro y robo
 ```

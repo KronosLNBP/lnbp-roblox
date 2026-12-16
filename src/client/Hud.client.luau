@@ -176,8 +176,8 @@ end
 player:GetAttributeChangedSignal("InMenu"):Connect(syncVisibility)
 syncVisibility()
 
--- Ayuda de controles
-label({
+-- Ayuda de controles (se puede ocultar en Ajustes)
+local helpLabel = label({
 	AnchorPoint = Vector2.new(0, 1),
 	Position = UDim2.new(0, 12, 1, -12),
 	Size = UDim2.fromOffset(330, 60),
@@ -188,3 +188,73 @@ label({
 	TextYAlignment = Enum.TextYAlignment.Bottom,
 	TextStrokeTransparency = 0.5,
 }, gui)
+
+local function syncHelp()
+	helpLabel.Visible = player:GetAttribute("MostrarAyuda") ~= false
+end
+player:GetAttributeChangedSignal("MostrarAyuda"):Connect(syncHelp)
+syncHelp()
+
+-------------------------------------------------------------------------------
+-- Panel de práctica
+-------------------------------------------------------------------------------
+local practice = Instance.new("Frame")
+practice.Name = "Practica"
+practice.AnchorPoint = Vector2.new(0.5, 0)
+practice.Position = UDim2.new(0.5, 0, 0, 10)
+practice.Size = UDim2.fromOffset(420, 70)
+practice.BackgroundColor3 = Color3.fromRGB(15, 18, 28)
+practice.BackgroundTransparency = 0.1
+practice.Visible = false
+practice.Parent = gui
+corner(practice, 10)
+
+label({
+	Position = UDim2.fromScale(0.04, 0.08),
+	Size = UDim2.fromScale(0.6, 0.38),
+	Text = "MODO PRÁCTICA",
+	Font = Enum.Font.GothamBlack,
+	TextColor3 = Color3.fromRGB(255, 120, 30),
+	TextXAlignment = Enum.TextXAlignment.Left,
+}, practice)
+local practiceStats = label({
+	Position = UDim2.fromScale(0.04, 0.5),
+	Size = UDim2.fromScale(0.66, 0.38),
+	Text = "",
+	Font = Enum.Font.GothamBold,
+	TextXAlignment = Enum.TextXAlignment.Left,
+}, practice)
+
+local leave = Instance.new("TextButton")
+leave.AnchorPoint = Vector2.new(1, 0.5)
+leave.Position = UDim2.new(1, -10, 0.5, 0)
+leave.Size = UDim2.fromScale(0.26, 0.64)
+leave.BackgroundColor3 = Color3.fromRGB(255, 120, 30)
+leave.TextColor3 = Color3.fromRGB(20, 20, 20)
+leave.Font = Enum.Font.GothamBlack
+leave.TextScaled = true
+leave.Text = "SALIR"
+leave.Parent = practice
+corner(leave, 8)
+leave.Activated:Connect(function()
+	local setMode = remotes:WaitForChild("SetMode") :: RemoteFunction
+	setMode:InvokeServer("Partido")
+	player:SetAttribute("InMenu", true)
+end)
+
+local function refreshPractice()
+	local inPractice = player:GetAttribute("Mode") == "Practica"
+	practice.Visible = inPractice
+	board.Visible = not inPractice
+	local made = (player:GetAttribute("SesionAciertos") :: number?) or 0
+	local shots = (player:GetAttribute("SesionTiros") :: number?) or 0
+	local streak = (player:GetAttribute("Racha") :: number?) or 0
+	local pct = if shots > 0 then math.round(made / shots * 100) else 0
+	practiceStats.Text = string.format("Aciertos %d/%d  ·  %d%%  ·  Racha %d", made, shots, pct, streak)
+end
+player.AttributeChanged:Connect(function(name)
+	if name == "Mode" or name == "SesionAciertos" or name == "SesionTiros" or name == "Racha" then
+		refreshPractice()
+	end
+end)
+refreshPractice()

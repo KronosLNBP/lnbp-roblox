@@ -38,6 +38,14 @@ local Config = {
 	STEAL_CHANCE = 0.35,
 	STEAL_COOLDOWN = 1.5,
 	SHOT_SWEET_SPOT = 0.8, -- punto ideal de la barra de tiro (0 a 1)
+
+	-- Práctica: cancha aparte, lejos de la principal
+	PRACTICE_OFFSET = Vector3.new(0, 0, 260),
+	PRACTICE_BALLS = 4,
+
+	-- Sonido. Pon aquí el ID de una pista de audio del Creator Store
+	-- (por ejemplo "rbxassetid://1234567890") para tener música de fondo.
+	MUSIC_ID = "",
 }
 
 return Config

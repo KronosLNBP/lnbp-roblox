@@ -1,6 +1,6 @@
 --!strict
--- Lógica del partido: selección de equipos, balón, tiros, robos,
--- canastas, reloj y marcador.
+-- Lógica del juego: equipos, sedes, balones (partido y práctica), tiros,
+-- robos, canastas, reloj, marcador y estadísticas.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -11,11 +11,16 @@ local TeamsService = game:GetService("Teams")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared.Config)
 local LNBP = require(Shared.Teams)
+local Venues = require(Shared.Venues)
 local Court = require(script.Parent.Court)
+local Stats = require(script.Parent.Stats)
 
 type Side = "Home" | "Away"
+type Mode = "Partido" | "Practica"
+type Hoop = Court.Hoop
 
-local hoops = Court.build()
+local MAIN_COURT = "CanchaLNBP"
+local PRACTICE_COURT = "CanchaPractica"
 
 -------------------------------------------------------------------------------
 -- Remotos y estado compartido
@@ -23,25 +28,23 @@ local hoops = Court.build()
 local remotes = Instance.new("Folder")
 remotes.Name = "Remotes"
 
-local selectTeamRemote = Instance.new("RemoteFunction")
-selectTeamRemote.Name = "SelectTeam"
-selectTeamRemote.Parent = remotes
+local function remote(className: string, name: string): any
+	local r = Instance.new(className)
+	r.Name = name
+	r.Parent = remotes
+	return r
+end
 
-local shootRemote = Instance.new("RemoteEvent")
-shootRemote.Name = "Shoot"
-shootRemote.Parent = remotes
-
-local stealRemote = Instance.new("RemoteEvent")
-stealRemote.Name = "Steal"
-stealRemote.Parent = remotes
-
-local announceRemote = Instance.new("RemoteEvent")
-announceRemote.Name = "Announce"
-announceRemote.Parent = remotes
-
+local selectTeamRemote = remote("RemoteFunction", "SelectTeam") :: RemoteFunction
+local setModeRemote = remote("RemoteFunction", "SetMode") :: RemoteFunction
+local selectVenueRemote = remote("RemoteFunction", "SelectVenue") :: RemoteFunction
+local shootRemote = remote("RemoteEvent", "Shoot") :: RemoteEvent
+local stealRemote = remote("RemoteEvent", "Steal") :: RemoteEvent
+local announceRemote = remote("RemoteEvent", "Announce") :: RemoteEvent
+local sfxRemote = remote("RemoteEvent", "Sfx") :: RemoteEvent
+local settingRemote = remote("RemoteEvent", "SaveSetting") :: RemoteEvent
 remotes.Parent = ReplicatedStorage
 
--- Estado del partido como atributos, para que los clientes lo lean.
 local match = Instance.new("Configuration")
 match.Name = "Match"
 match:SetAttribute("HomeTeamId", "")
@@ -51,14 +54,25 @@ match:SetAttribute("AwayScore", 0)
 match:SetAttribute("Quarter", 1)
 match:SetAttribute("TimeLeft", Config.QUARTER_SECONDS)
 match:SetAttribute("Status", "Esperando")
+match:SetAttribute("VenueId", Venues.default.id)
 match.Parent = ReplicatedStorage
 
 local function announce(text: string, color: Color3?)
 	announceRemote:FireAllClients(text, color or Color3.new(1, 1, 1))
 end
 
+local function sfx(name: string, position: Vector3?)
+	sfxRemote:FireAllClients(name, position)
+end
+
 -------------------------------------------------------------------------------
--- Equipos de Roblox (para la lista de jugadores)
+-- Canchas
+-------------------------------------------------------------------------------
+local matchHoops: { Hoop } = Court.build(MAIN_COURT, Vector3.zero, Venues.default)
+local practiceHoops: { Hoop } = Court.build(PRACTICE_COURT, Config.PRACTICE_OFFSET, nil)
+
+-------------------------------------------------------------------------------
+-- Equipos
 -------------------------------------------------------------------------------
 local robloxTeams: { [Side]: Team } = {}
 for _, side: Side in { "Home" :: Side, "Away" :: Side } do
@@ -78,6 +92,10 @@ local function getSide(player: Player): Side?
 	return player:GetAttribute("Side") :: Side?
 end
 
+local function getMode(player: Player): Mode
+	return if player:GetAttribute("Mode") == "Practica" then "Practica" else "Partido"
+end
+
 local function playersOnSide(side: Side): number
 	local n = 0
 	for _, p in Players:GetPlayers() do
@@ -88,11 +106,19 @@ local function playersOnSide(side: Side): number
 	return n
 end
 
+local function repaint()
+	for i, side: Side in { "Home" :: Side, "Away" :: Side } do
+		local info = LNBP.get(sideTeamId(side))
+		Court.setPaintColor(matchHoops[i], if info then info.primary else nil)
+	end
+end
+
 local function refreshRobloxTeam(side: Side)
 	local info = LNBP.get(sideTeamId(side))
 	local team = robloxTeams[side]
+	local label = if side == "Home" then "Local" else "Visitante"
 	if info then
-		team.Name = info.name .. " (" .. (if side == "Home" then "Local" else "Visitante") .. ")"
+		team.Name = info.name .. " (" .. label .. ")"
 		local brick = BrickColor.new(info.primary)
 		local other = robloxTeams[if side == "Home" then "Away" else "Home"]
 		if other.TeamColor == brick then
@@ -103,13 +129,11 @@ local function refreshRobloxTeam(side: Side)
 		end
 		team.TeamColor = brick
 	else
-		team.Name = if side == "Home" then "Local" else "Visitante"
+		team.Name = label
 	end
-	local hoop = hoops[if side == "Home" then 1 else 2]
-	Court.setPaintColor(hoop, if info then info.primary else nil)
+	repaint()
 end
 
--- Uniforme: torso con el color principal, piernas con el secundario.
 local function dressCharacter(player: Player)
 	local character = player.Character
 	local side = getSide(player)
@@ -136,8 +160,18 @@ local function dressCharacter(player: Player)
 	colors.RightLegColor3 = info.secondary
 end
 
+local function teleport(player: Player, position: Vector3)
+	local character = player.Character
+	if character then
+		character:PivotTo(CFrame.new(position + Vector3.new(0, 4, 0)))
+	end
+end
+
+local MAIN_SPAWN = Vector3.new(0, 0, -(Config.COURT_WIDTH / 2 + 3))
+local PRACTICE_SPAWN = Config.PRACTICE_OFFSET + Vector3.new(0, 0, -(Config.COURT_WIDTH / 2 + 3))
+
 -------------------------------------------------------------------------------
--- Balón
+-- Balones
 -------------------------------------------------------------------------------
 pcall(function()
 	PhysicsService:RegisterCollisionGroup("Balon")
@@ -145,86 +179,195 @@ pcall(function()
 end)
 PhysicsService:CollisionGroupSetCollidable("Balon", "Jugadores", false)
 
-local ball = Instance.new("Part")
-ball.Name = "Balon"
-ball.Shape = Enum.PartType.Ball
-ball.Size = Vector3.one * Config.BALL_DIAMETER
-ball.Color = Color3.fromRGB(230, 100, 25)
-ball.Material = Enum.Material.Leather
-ball.CustomPhysicalProperties = PhysicalProperties.new(0.4, 0.6, 0.72, 1, 1)
-ball.CollisionGroup = "Balon"
-ball.Parent = workspace
+type ShotInfo = { side: Side?, player: Player, points: number, time: number }
 
-local CENTER = Vector3.new(0, 6, 0)
+type Ball = {
+	part: Part,
+	mode: Mode,
+	home: Vector3,
+	center: Vector3,
+	holder: Player?,
+	weld: Weld?,
+	lastToucher: Player?,
+	lastShot: ShotInfo?,
+	prevPos: Vector3,
+	lastBasket: number,
+}
 
-type ShotInfo = { side: Side, player: Player, points: number, time: number }
-
-local holder: Player? = nil
-local holdWeld: Weld? = nil
-local lastToucher: Player? = nil
-local lastShot: ShotInfo? = nil
-local lastBasketTime = 0
+local balls: { Ball } = {}
+local heldBall: { [Player]: Ball } = {}
 local regrabBlock: { [Player]: number } = {}
 local stealCooldown: { [Player]: number } = {}
+local rng = Random.new()
 
-local function setOwnerServer()
+local function makeBall(mode: Mode, home: Vector3, center: Vector3): Ball
+	local part = Instance.new("Part")
+	part.Name = if mode == "Partido" then "Balon" else "BalonPractica"
+	part.Shape = Enum.PartType.Ball
+	part.Size = Vector3.one * Config.BALL_DIAMETER
+	part.Color = Color3.fromRGB(230, 100, 25)
+	part.Material = Enum.Material.Leather
+	part.CustomPhysicalProperties = PhysicalProperties.new(0.4, 0.6, 0.72, 1, 1)
+	part.CollisionGroup = "Balon"
+	part.CFrame = CFrame.new(home)
+	part.Parent = workspace
+	local ball: Ball = {
+		part = part,
+		mode = mode,
+		home = home,
+		center = center,
+		holder = nil,
+		weld = nil,
+		lastToucher = nil,
+		lastShot = nil,
+		prevPos = home,
+		lastBasket = 0,
+	}
+	table.insert(balls, ball)
+	return ball
+end
+
+local matchBall = makeBall("Partido", Vector3.new(0, 6, 0), Vector3.zero)
+for i = 1, Config.PRACTICE_BALLS do
+	local x = (i - (Config.PRACTICE_BALLS + 1) / 2) * 8
+	makeBall("Practica", Config.PRACTICE_OFFSET + Vector3.new(x, 4, 0), Config.PRACTICE_OFFSET)
+end
+
+local function hoopsFor(ball: Ball): { Hoop }
+	return if ball.mode == "Partido" then matchHoops else practiceHoops
+end
+
+local function releaseBall(ball: Ball)
+	if ball.weld then
+		ball.weld:Destroy()
+		ball.weld = nil
+	end
+	local holder = ball.holder
+	if holder then
+		heldBall[holder] = nil
+		holder:SetAttribute("HasBall", false)
+	end
+	ball.holder = nil
+	ball.part.Massless = false
+	ball.part.CanCollide = true
 	pcall(function()
-		ball:SetNetworkOwner(nil)
+		ball.part:SetNetworkOwner(nil)
 	end)
 end
 
-local function releaseBall()
-	if holdWeld then
-		holdWeld:Destroy()
-		holdWeld = nil
-	end
-	if holder then
-		holder:SetAttribute("HasBall", false)
-	end
-	holder = nil
-	ball.Massless = false
-	ball.CanCollide = true
-	setOwnerServer()
+local function resetBall(ball: Ball)
+	releaseBall(ball)
+	ball.lastShot = nil
+	ball.part.AssemblyLinearVelocity = Vector3.zero
+	ball.part.AssemblyAngularVelocity = Vector3.zero
+	ball.part.CFrame = CFrame.new(ball.home)
+	ball.prevPos = ball.home
 end
 
-local function resetBall(position: Vector3?)
-	releaseBall()
-	lastShot = nil
-	ball.AssemblyLinearVelocity = Vector3.zero
-	ball.AssemblyAngularVelocity = Vector3.zero
-	ball.CFrame = CFrame.new(position or CENTER)
-end
-
-local function giveBall(player: Player)
+local function giveBall(ball: Ball, player: Player)
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
 	if not root then
 		return
 	end
-	releaseBall()
-	holder = player
-	lastToucher = player
-	lastShot = nil
+	local current = heldBall[player]
+	if current then
+		releaseBall(current)
+	end
+	releaseBall(ball)
+	ball.holder = player
+	ball.lastToucher = player
+	ball.lastShot = nil
+	heldBall[player] = ball
 	player:SetAttribute("HasBall", true)
-	ball.CanCollide = false
-	ball.Massless = true
-	ball.AssemblyLinearVelocity = Vector3.zero
+	ball.part.CanCollide = false
+	ball.part.Massless = true
+	ball.part.AssemblyLinearVelocity = Vector3.zero
 	local weld = Instance.new("Weld")
 	weld.Part0 = root
-	weld.Part1 = ball
+	weld.Part1 = ball.part
 	weld.C0 = CFrame.new(1.4, -1.2, -1.4)
-	weld.Parent = ball
-	holdWeld = weld
+	weld.Parent = ball.part
+	ball.weld = weld
 end
+
+local function dropHeld(player: Player)
+	local ball = heldBall[player]
+	if ball then
+		releaseBall(ball)
+	end
+end
+
+-------------------------------------------------------------------------------
+-- Sedes
+-------------------------------------------------------------------------------
+-- La sede sigue al equipo local mientras nadie haya elegido otra a mano.
+local venueChosenByPlayer = false
+
+local function setVenue(venueId: string, by: Player?)
+	local venue = Venues.get(venueId)
+	if not venue or match:GetAttribute("VenueId") == venueId then
+		return
+	end
+	match:SetAttribute("VenueId", venueId)
+	matchHoops = Court.build(MAIN_COURT, Vector3.zero, venue)
+	repaint()
+	resetBall(matchBall)
+	announce(
+		string.format("Sede: %s, %s%s", venue.name, venue.city, if by then " (elegida por " .. by.DisplayName .. ")" else ""),
+		venue.standsA
+	)
+end
+
+selectVenueRemote.OnServerInvoke = function(player: Player, venueId: any): (boolean, string)
+	if typeof(venueId) ~= "string" or not Venues.get(venueId) then
+		return false, "Sede inválida."
+	end
+	if match:GetAttribute("VenueId") == venueId then
+		return true, "Ya se juega en esta sede."
+	end
+	venueChosenByPlayer = true
+	setVenue(venueId, player)
+	return true, "¡Sede cambiada!"
+end
+
+-------------------------------------------------------------------------------
+-- Modo (partido o práctica)
+-------------------------------------------------------------------------------
+local function setMode(player: Player, mode: Mode)
+	if getMode(player) == mode then
+		return
+	end
+	dropHeld(player)
+	player:SetAttribute("Mode", mode)
+	if mode == "Practica" then
+		player:SetAttribute("SesionTiros", 0)
+		player:SetAttribute("SesionAciertos", 0)
+		player:SetAttribute("Racha", 0)
+		teleport(player, PRACTICE_SPAWN)
+	else
+		teleport(player, MAIN_SPAWN)
+	end
+end
+
+setModeRemote.OnServerInvoke = function(player: Player, mode: any): boolean
+	if mode ~= "Partido" and mode ~= "Practica" then
+		return false
+	end
+	setMode(player, mode)
+	return true
+end
+
+settingRemote.OnServerEvent:Connect(function(player: Player, name: any, value: any)
+	Stats.setSetting(player, name, value)
+end)
 
 -------------------------------------------------------------------------------
 -- Selección de equipo
 -------------------------------------------------------------------------------
 local function assignSide(player: Player, side: Side)
 	local previous = getSide(player)
-	if holder == player then
-		releaseBall()
-	end
+	dropHeld(player)
 	player:SetAttribute("Side", side)
 	player:SetAttribute("TeamId", sideTeamId(side))
 	player.Team = robloxTeams[side]
@@ -232,6 +375,16 @@ local function assignSide(player: Player, side: Side)
 	if previous and previous ~= side and playersOnSide(previous) == 0 then
 		match:SetAttribute(previous .. "TeamId", "")
 		refreshRobloxTeam(previous)
+	end
+end
+
+local function followHomeVenue()
+	if venueChosenByPlayer then
+		return
+	end
+	local venue = Venues.forTeam(sideTeamId("Home"))
+	if venue then
+		setVenue(venue.id, nil)
 	end
 end
 
@@ -243,58 +396,56 @@ selectTeamRemote.OnServerInvoke = function(player: Player, teamId: any): (boolea
 	local home, away = sideTeamId("Home"), sideTeamId("Away")
 	local mySide = getSide(player)
 
+	local function finish(side: Side): (boolean, string)
+		if sideTeamId(side) ~= teamId then
+			match:SetAttribute(side .. "TeamId", teamId)
+			refreshRobloxTeam(side)
+		end
+		assignSide(player, side)
+		for _, p in Players:GetPlayers() do
+			dressCharacter(p)
+		end
+		setMode(player, "Partido")
+		if side == "Home" then
+			followHomeVenue()
+		end
+		announce(player.DisplayName .. " juega con " .. info.name .. " de " .. info.city, info.primary)
+		return true, "Ahora juegas con " .. info.name .. "."
+	end
+
 	-- Si soy el único de mi lado, puedo cambiar el equipo de ese lado.
 	if mySide and playersOnSide(mySide) == 1 then
 		local otherId = sideTeamId(if mySide == "Home" then "Away" else "Home")
 		if otherId ~= teamId then
-			match:SetAttribute(mySide .. "TeamId", teamId)
-			refreshRobloxTeam(mySide)
-			assignSide(player, mySide)
-			for _, p in Players:GetPlayers() do
-				dressCharacter(p)
-			end
-			announce(player.DisplayName .. " juega con " .. info.name .. " de " .. info.city, info.primary)
-			return true, "Ahora juegas con " .. info.name .. "."
+			return finish(mySide)
 		end
 	end
 
-	local side: Side
 	if home == teamId then
-		side = "Home"
+		return finish("Home")
 	elseif away == teamId then
-		side = "Away"
+		return finish("Away")
 	elseif home == "" then
-		side = "Home"
+		return finish("Home")
 	elseif away == "" then
-		side = "Away"
-	else
-		local h, a = LNBP.get(home), LNBP.get(away)
-		return false,
-			string.format(
-				"El partido es %s vs %s. Únete a uno de esos equipos.",
-				if h then h.name else "?",
-				if a then a.name else "?"
-			)
+		return finish("Away")
 	end
-
-	if sideTeamId(side) == "" then
-		match:SetAttribute(side .. "TeamId", teamId)
-		refreshRobloxTeam(side)
-	end
-	assignSide(player, side)
-	announce(player.DisplayName .. " juega con " .. info.name .. " de " .. info.city, info.primary)
-	return true, "Ahora juegas con " .. info.name .. "."
+	local h, a = LNBP.get(home), LNBP.get(away)
+	return false,
+		string.format(
+			"El partido es %s vs %s. Únete a uno de esos equipos.",
+			if h then h.name else "?",
+			if a then a.name else "?"
+		)
 end
 
 -------------------------------------------------------------------------------
 -- Tiro
 -------------------------------------------------------------------------------
-local rng = Random.new()
-
-local function nearestHoop(position: Vector3)
+local function nearestHoop(hoops: { Hoop }, position: Vector3): (Hoop, number)
 	local best, bestDist = hoops[1], math.huge
 	for _, hoop in hoops do
-		local d = (Vector3.new(position.X, 0, position.Z) - Vector3.new(hoop.rimCenter.X, 0, hoop.rimCenter.Z)).Magnitude
+		local d = Vector2.new(position.X - hoop.rimCenter.X, position.Z - hoop.rimCenter.Z).Magnitude
 		if d < bestDist then
 			best, bestDist = hoop, d
 		end
@@ -303,19 +454,19 @@ local function nearestHoop(position: Vector3)
 end
 
 shootRemote.OnServerEvent:Connect(function(player: Player, power: any)
-	if holder ~= player or typeof(power) ~= "number" or power ~= power then
+	local ball = heldBall[player]
+	if not ball or typeof(power) ~= "number" or power ~= power then
 		return
 	end
-	local side = getSide(player)
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	if not side or not root or not humanoid then
+	if not root or not humanoid then
 		return
 	end
 	power = math.clamp(power, 0, 1)
 
-	local hoop, dist = nearestHoop(root.Position)
+	local hoop, dist = nearestHoop(hoopsFor(ball), root.Position)
 	local start = root.Position + Vector3.new(0, 2.5, 0) + root.CFrame.LookVector * 1.5
 	local target = hoop.rimCenter + Vector3.new(0, 0.2, 0)
 
@@ -336,33 +487,46 @@ shootRemote.OnServerEvent:Connect(function(player: Player, power: any)
 
 	local points = if dist > Config.THREE_POINT_RADIUS then 3 else 2
 
-	releaseBall()
+	releaseBall(ball)
 	humanoid.Jump = true
 	regrabBlock[player] = os.clock() + Config.REGRAB_COOLDOWN
-	lastToucher = player
-	lastShot = { side = side, player = player, points = points, time = os.clock() }
-	ball.CFrame = CFrame.new(start)
-	ball.AssemblyLinearVelocity = velocity
-	ball.AssemblyAngularVelocity = root.CFrame.RightVector * -12
+	ball.lastToucher = player
+	ball.lastShot = { side = getSide(player), player = player, points = points, time = os.clock() }
+	ball.part.CFrame = CFrame.new(start)
+	ball.prevPos = start
+	ball.part.AssemblyLinearVelocity = velocity
+	ball.part.AssemblyAngularVelocity = root.CFrame.RightVector * -12
+
+	if ball.mode == "Partido" then
+		Stats.add(player, "Tiros")
+		Stats.add(player, "PartidoTiros")
+	else
+		Stats.add(player, "PracticaTiros")
+		player:SetAttribute("SesionTiros", ((player:GetAttribute("SesionTiros") :: number?) or 0) + 1)
+		-- Si en 3 segundos no entra, se rompe la racha.
+		local shot = ball.lastShot
+		task.delay(3, function()
+			if ball.lastShot == shot and shot ~= nil then
+				player:SetAttribute("Racha", 0)
+			end
+		end)
+	end
 end)
 
 -------------------------------------------------------------------------------
--- Robo de balón
+-- Robo de balón (solo en partido)
 -------------------------------------------------------------------------------
 stealRemote.OnServerEvent:Connect(function(player: Player)
-	local currentHolder = holder
+	local holder = matchBall.holder
 	local mySide = getSide(player)
-	if not currentHolder or currentHolder == player or not mySide then
+	if not holder or holder == player or not mySide or getMode(player) ~= "Partido" then
 		return
 	end
-	if getSide(currentHolder) == mySide then
-		return
-	end
-	if (stealCooldown[player] or 0) > os.clock() then
+	if getSide(holder) == mySide or (stealCooldown[player] or 0) > os.clock() then
 		return
 	end
 	stealCooldown[player] = os.clock() + Config.STEAL_COOLDOWN
-	local myChar, theirChar = player.Character, currentHolder.Character
+	local myChar, theirChar = player.Character, holder.Character
 	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart") :: BasePart?
 	local theirRoot = theirChar and theirChar:FindFirstChild("HumanoidRootPart") :: BasePart?
 	if not myRoot or not theirRoot then
@@ -372,8 +536,11 @@ stealRemote.OnServerEvent:Connect(function(player: Player)
 		return
 	end
 	if rng:NextNumber() < Config.STEAL_CHANCE then
-		giveBall(player)
-		regrabBlock[currentHolder] = os.clock() + Config.REGRAB_COOLDOWN * 2
+		giveBall(matchBall, player)
+		regrabBlock[holder] = os.clock() + Config.REGRAB_COOLDOWN * 2
+		Stats.add(player, "Robos")
+		Stats.add(player, "PartidoRobos")
+		sfx("robo", myRoot.Position)
 		announce("¡Robo de " .. player.DisplayName .. "!", Color3.fromRGB(255, 220, 80))
 	end
 end)
@@ -381,7 +548,7 @@ end)
 -------------------------------------------------------------------------------
 -- Canastas
 -------------------------------------------------------------------------------
-local function addScore(side: Side, points: number, scorer: Player?)
+local function addMatchScore(side: Side, points: number, scorer: Player?)
 	local key = side .. "Score"
 	match:SetAttribute(key, (match:GetAttribute(key) :: number) + points)
 	if scorer then
@@ -389,6 +556,14 @@ local function addScore(side: Side, points: number, scorer: Player?)
 		local pts = stats and stats:FindFirstChild("Puntos") :: IntValue?
 		if pts then
 			pts.Value += points
+		end
+		Stats.add(scorer, "Puntos", points)
+		Stats.add(scorer, "Canastas")
+		Stats.add(scorer, "PartidoPuntos", points)
+		Stats.add(scorer, "PartidoCanastas")
+		if points == 3 then
+			Stats.add(scorer, "Triples")
+			Stats.add(scorer, "PartidoTriples")
 		end
 	end
 	local info = LNBP.get(sideTeamId(side))
@@ -400,30 +575,42 @@ local function addScore(side: Side, points: number, scorer: Player?)
 	)
 end
 
-local previousBallPos = ball.Position
-
-local function checkBasket()
-	local current = ball.Position
-	local prev = previousBallPos
-	previousBallPos = current
-	if holder or os.clock() - lastBasketTime < 1 then
+local function onBasket(ball: Ball, hoop: Hoop)
+	sfx("canasta", hoop.rimCenter)
+	local shot = ball.lastShot
+	ball.lastShot = nil
+	if ball.mode == "Practica" then
+		local shooter = if shot then shot.player else ball.lastToucher
+		if shooter and shooter.Parent then
+			Stats.add(shooter, "PracticaAciertos")
+			shooter:SetAttribute("SesionAciertos", ((shooter:GetAttribute("SesionAciertos") :: number?) or 0) + 1)
+			shooter:SetAttribute("Racha", ((shooter:GetAttribute("Racha") :: number?) or 0) + 1)
+		end
 		return
 	end
-	for _, hoop in hoops do
+	if shot and shot.side and os.clock() - shot.time < 6 then
+		addMatchScore(shot.side, shot.points, shot.player)
+	elseif ball.lastToucher and getSide(ball.lastToucher) then
+		addMatchScore(assert(getSide(ball.lastToucher)), 2, ball.lastToucher)
+	end
+end
+
+local function checkBasket(ball: Ball)
+	local current = ball.part.Position
+	local prev = ball.prevPos
+	ball.prevPos = current
+	if ball.holder or os.clock() - ball.lastBasket < 1 then
+		return
+	end
+	for _, hoop in hoopsFor(ball) do
 		local rimY = hoop.rimCenter.Y
 		if prev.Y >= rimY and current.Y < rimY then
 			local alpha = (prev.Y - rimY) / (prev.Y - current.Y)
 			local crossing = prev:Lerp(current, alpha)
 			local flat = Vector2.new(crossing.X - hoop.rimCenter.X, crossing.Z - hoop.rimCenter.Z)
 			if flat.Magnitude < Config.RIM_RADIUS - 0.15 then
-				lastBasketTime = os.clock()
-				local shot = lastShot
-				if shot and os.clock() - shot.time < 6 then
-					addScore(shot.side, shot.points, shot.player)
-				elseif lastToucher and getSide(lastToucher) then
-					addScore(assert(getSide(lastToucher)), 2, lastToucher)
-				end
-				lastShot = nil
+				ball.lastBasket = os.clock()
+				onBasket(ball, hoop)
 				return
 			end
 		end
@@ -433,52 +620,63 @@ end
 -------------------------------------------------------------------------------
 -- Recoger balón y dribleo
 -------------------------------------------------------------------------------
-local function tryPickup()
-	if holder then
+local function canPickup(player: Player, ball: Ball): boolean
+	if heldBall[player] or (regrabBlock[player] or 0) > os.clock() then
+		return false
+	end
+	if ball.mode == "Partido" then
+		return getSide(player) ~= nil and getMode(player) == "Partido"
+	end
+	return getMode(player) == "Practica"
+end
+
+local function tryPickup(ball: Ball)
+	if ball.holder then
 		return
 	end
-	local now = os.clock()
 	for _, player in Players:GetPlayers() do
-		if getSide(player) and (regrabBlock[player] or 0) < now then
+		if canPickup(player, ball) then
 			local character = player.Character
 			local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
 			local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-			if root and humanoid and humanoid.Health > 0 then
-				if (root.Position - ball.Position).Magnitude < 4 then
-					giveBall(player)
-					return
-				end
+			if root and humanoid and humanoid.Health > 0 and (root.Position - ball.part.Position).Magnitude < 4 then
+				giveBall(ball, player)
+				return
 			end
 		end
 	end
 end
 
-local function updateDribble()
-	local weld = holdWeld
-	local currentHolder = holder
-	if not weld or not currentHolder then
+local function updateDribble(ball: Ball)
+	local weld = ball.weld
+	local holder = ball.holder
+	if not weld or not holder then
 		return
 	end
-	local character = currentHolder.Character
+	local character = holder.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	if not humanoid or humanoid.Health <= 0 or weld.Part0 == nil or weld.Part0.Parent == nil then
-		releaseBall()
+		releaseBall(ball)
 		return
 	end
-	local moving = humanoid.MoveDirection.Magnitude > 0.1
 	-- El balón baja hasta el piso y regresa a la mano mientras corres.
+	local moving = humanoid.MoveDirection.Magnitude > 0.1
 	local y = if moving then -2.3 + math.abs(math.sin(os.clock() * 9)) * 1.3 else -1.2
 	weld.C0 = CFrame.new(1.4, y, -1.4)
 end
 
 RunService.Heartbeat:Connect(function()
-	updateDribble()
-	tryPickup()
-	checkBasket()
-	local p = ball.Position
-	if p.Y < -30 or math.abs(p.X) > Config.COURT_LENGTH or math.abs(p.Z) > Config.COURT_WIDTH * 2 then
-		resetBall()
-		announce("Balón fuera. Saque desde el centro.")
+	for _, ball in balls do
+		updateDribble(ball)
+		tryPickup(ball)
+		checkBasket(ball)
+		local p = ball.part.Position - ball.center
+		if p.Y < -30 or math.abs(p.X) > Config.COURT_LENGTH or math.abs(p.Z) > Config.COURT_WIDTH * 2 then
+			resetBall(ball)
+			if ball.mode == "Partido" then
+				announce("Balón fuera. Saque desde el centro.")
+			end
+		end
 	end
 end)
 
@@ -507,12 +705,17 @@ Players.PlayerAdded:Connect(function(player)
 	stats.Parent = player
 
 	player:SetAttribute("HasBall", false)
+	player:SetAttribute("Mode", "Partido")
 	player.CharacterAdded:Connect(function(character)
 		setCollisionGroup(character)
 		character:WaitForChild("Humanoid")
 		task.wait(0.2)
 		dressCharacter(player)
+		if getMode(player) == "Practica" then
+			teleport(player, PRACTICE_SPAWN)
+		end
 	end)
+	Stats.load(player)
 end)
 
 local function resetMatch()
@@ -526,13 +729,12 @@ local function resetMatch()
 		if pts then
 			pts.Value = 0
 		end
+		Stats.resetMatch(p)
 	end
 end
 
 Players.PlayerRemoving:Connect(function(player)
-	if holder == player then
-		resetBall()
-	end
+	dropHeld(player)
 	regrabBlock[player] = nil
 	stealCooldown[player] = nil
 	local side = getSide(player)
@@ -543,15 +745,62 @@ Players.PlayerRemoving:Connect(function(player)
 	end
 	if playersOnSide("Home") + playersOnSide("Away") == 0 then
 		resetMatch()
+		venueChosenByPlayer = false
 		match:SetAttribute("Status", "Esperando")
+	end
+	Stats.save(player)
+end)
+
+game:BindToClose(function()
+	for _, p in Players:GetPlayers() do
+		Stats.save(p)
 	end
 end)
 
 -------------------------------------------------------------------------------
 -- Reloj del partido
 -------------------------------------------------------------------------------
-local function anyPlaying(): boolean
-	return playersOnSide("Home") + playersOnSide("Away") > 0
+local function playingCount(): number
+	local n = 0
+	for _, p in Players:GetPlayers() do
+		if getSide(p) and getMode(p) == "Partido" then
+			n += 1
+		end
+	end
+	return n
+end
+
+local function finishMatch()
+	match:SetAttribute("Status", "Final")
+	sfx("chicharra", nil)
+	local hs, as = match:GetAttribute("HomeScore") :: number, match:GetAttribute("AwayScore") :: number
+	local h, a = LNBP.get(sideTeamId("Home")), LNBP.get(sideTeamId("Away"))
+	local winnerSide: Side? = if hs > as then "Home" elseif as > hs then "Away" else nil
+	if winnerSide == nil then
+		announce(string.format("¡Final! Empate %d - %d", hs, as))
+	else
+		local winner = if winnerSide == "Home" then h else a
+		announce(
+			string.format(
+				"¡Final! Gana %s %d - %d",
+				if winner then winner.name else (if winnerSide == "Home" then "Local" else "Visitante"),
+				math.max(hs, as),
+				math.min(hs, as)
+			),
+			if winner then winner.primary else nil
+		)
+	end
+	for _, p in Players:GetPlayers() do
+		local side = getSide(p)
+		if side then
+			Stats.add(p, "PartidosJugados")
+			if side == winnerSide then
+				Stats.add(p, "PartidosGanados")
+			end
+			task.spawn(Stats.save, p)
+		end
+	end
+	resetBall(matchBall)
 end
 
 task.spawn(function()
@@ -559,10 +808,11 @@ task.spawn(function()
 		task.wait(1)
 		local status = match:GetAttribute("Status")
 		if status == "Esperando" then
-			if anyPlaying() then
+			if playingCount() > 0 then
 				resetMatch()
-				resetBall()
+				resetBall(matchBall)
 				match:SetAttribute("Status", "Jugando")
+				sfx("chicharra", nil)
 				announce("¡Comienza el partido!")
 			end
 		elseif status == "Jugando" then
@@ -571,34 +821,18 @@ task.spawn(function()
 			if timeLeft <= 0 then
 				local quarter = match:GetAttribute("Quarter") :: number
 				if quarter >= Config.QUARTERS then
-					match:SetAttribute("Status", "Final")
-					local hs, as = match:GetAttribute("HomeScore") :: number, match:GetAttribute("AwayScore") :: number
-					local h, a = LNBP.get(sideTeamId("Home")), LNBP.get(sideTeamId("Away"))
-					if hs == as then
-						announce(string.format("¡Final! Empate %d - %d", hs, as))
-					else
-						local winner = if hs > as then h else a
-						announce(
-							string.format(
-								"¡Final! Gana %s %d - %d",
-								if winner then winner.name else (if hs > as then "Local" else "Visitante"),
-								math.max(hs, as),
-								math.min(hs, as)
-							),
-							if winner then winner.primary else nil
-						)
-					end
-					resetBall()
+					finishMatch()
 					task.wait(15)
 					resetMatch()
 					match:SetAttribute("Status", "Esperando")
 				else
 					match:SetAttribute("Status", "Descanso")
+					sfx("chicharra", nil)
 					announce("Fin del cuarto " .. quarter)
 					task.wait(Config.BREAK_SECONDS)
 					match:SetAttribute("Quarter", quarter + 1)
 					match:SetAttribute("TimeLeft", Config.QUARTER_SECONDS)
-					resetBall()
+					resetBall(matchBall)
 					match:SetAttribute("Status", "Jugando")
 					announce("Cuarto " .. (quarter + 1))
 				end
@@ -607,4 +841,12 @@ task.spawn(function()
 	end
 end)
 
-resetBall()
+-- Guardado periódico por si el servidor se cae.
+task.spawn(function()
+	while true do
+		task.wait(120)
+		for _, p in Players:GetPlayers() do
+			task.spawn(Stats.save, p)
+		end
+	end
+end)
