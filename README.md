@@ -1,0 +1,69 @@
+# LNBP Roblox: cancha de basquetbol
+
+Juego de basquetbol para Roblox con los equipos de la **LNBP** (Liga Nacional de
+Baloncesto Profesional de México). Todo se genera por código: la cancha con
+medidas FIBA, los aros, el balón, el marcador y el menú de equipos.
+
+> Solo se usan los nombres, ciudades y colores de los equipos. No se incluyen
+> logos oficiales.
+
+## Qué trae
+
+- **Cancha** de 28 x 15 m con duela, líneas de tres puntos, pintura, círculos,
+  tableros de cristal, aros con rebote, redes, gradas y luces.
+- **Equipos LNBP**: Abejas de León, Astros de Jalisco, El Calor de Cancún,
+  Diablos Rojos del México, Dorados de Chihuahua, Fuerza Regia de Monterrey,
+  Halcones de Xalapa, Libertadores de Querétaro, Lobos Plateados BUAP,
+  Mineros de Zacatecas, Panteras de Aguascalientes, Santos del Potosí y
+  Soles de Mexicali. Se editan en `src/shared/Teams.luau`.
+- **Partido**: el primer equipo elegido es Local y el segundo Visitante. Tu
+  personaje se viste con los colores del equipo y la pintura de cada canasta
+  se tiñe del color del equipo.
+- **Balón**: acércate para tomarlo y driblea al correr. Mantén clic (R2 en
+  control, botón *Tirar* en celular) y suelta cuando la barra esté en la zona
+  verde. Desde fuera del arco vale 3 puntos. Con **E** (X en control) intentas
+  robar el balón a un rival cercano.
+- **Marcador y reloj**: 4 cuartos de 3 minutos, anuncios de canastas, triples
+  y robos, y puntos por jugador en la tabla de Roblox.
+
+Las reglas y medidas (duración de cuartos, tamaño del aro, probabilidad de
+robo, etc.) están en `src/shared/Config.luau`.
+
+## Abrirlo en Roblox Studio
+
+### Opción rápida: archivo de lugar
+
+1. Instala [Rokit](https://github.com/rojo-rbx/rokit) o descarga
+   [Rojo 7.4](https://github.com/rojo-rbx/rojo/releases).
+2. En la carpeta del repo ejecuta:
+   ```sh
+   rojo build -o LNBP.rbxlx
+   ```
+3. Abre `LNBP.rbxlx` con doble clic (o *Archivo > Abrir* en Studio) y dale
+   **Play**.
+
+### Opción con sincronización en vivo (para seguir programando)
+
+1. Instala las herramientas con `rokit install` (usa `rokit.toml`).
+2. Instala el plugin de Rojo en Studio: `rojo plugin install`.
+3. En la carpeta del repo ejecuta `rojo serve`.
+4. En Studio abre una *Baseplate* nueva, borra la `Baseplate` del Workspace,
+   abre el panel **Rojo** y pulsa **Connect**. Cada cambio que guardes en
+   `src/` aparece en Studio al instante.
+
+Para probar con dos equipos usa *Test > Clients and Servers* con 2 jugadores.
+
+## Estructura
+
+```
+default.project.json         Mapa de Rojo hacia Studio
+src/shared/   -> ReplicatedStorage.Shared
+  Teams.luau                 Equipos LNBP (nombre, ciudad, colores)
+  Config.luau                Medidas de la cancha y reglas
+src/server/   -> ServerScriptService.Server
+  Court.luau                 Construye la cancha
+  Main.server.luau           Partido, balón, tiros, robos, marcador
+src/client/   -> StarterPlayer.StarterPlayerScripts.Client
+  Hud.client.luau            Marcador, anuncios y menú de equipos
+  Controls.client.luau       Barra de tiro y robo
+```
