@@ -16,6 +16,10 @@ medidas FIBA, los aros, el balón, el marcador y el menú de equipos.
   Halcones de Xalapa, Libertadores de Querétaro, Lobos Plateados BUAP,
   Mineros de Zacatecas, Panteras de Aguascalientes, Santos del Potosí y
   Soles de Mexicali. Se editan en `src/shared/Teams.luau`.
+- **Menú principal**: al entrar ves la cancha desde una cámara que gira, con
+  botones para Jugar, Elegir equipo (con vista previa de colores y de qué
+  lado jugarías) y Cómo jugar, más una tarjeta con el partido en curso. El
+  botón *Menú* en el juego lo vuelve a abrir.
 - **Partido**: el primer equipo elegido es Local y el segundo Visitante. Tu
   personaje se viste con los colores del equipo y la pintura de cada canasta
   se tiñe del color del equipo.
@@ -64,6 +68,7 @@ src/server/   -> ServerScriptService.Server
   Court.luau                 Construye la cancha
   Main.server.luau           Partido, balón, tiros, robos, marcador
 src/client/   -> StarterPlayer.StarterPlayerScripts.Client
-  Hud.client.luau            Marcador, anuncios y menú de equipos
+  Menu.client.luau           Menú principal y selección de equipo
+  Hud.client.luau            Marcador y anuncios
   Controls.client.luau       Barra de tiro y robo
 ```

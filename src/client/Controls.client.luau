@@ -71,7 +71,7 @@ local function currentPower(): number
 end
 
 RunService.RenderStepped:Connect(function()
-	local hasBall = player:GetAttribute("HasBall") == true
+	local hasBall = player:GetAttribute("HasBall") == true and player:GetAttribute("InMenu") ~= true
 	meter.Visible = hasBall
 	if not hasBall then
 		charging = false
@@ -81,7 +81,7 @@ RunService.RenderStepped:Connect(function()
 end)
 
 local function onShoot(_: string, state: Enum.UserInputState, _input: InputObject): Enum.ContextActionResult
-	if player:GetAttribute("HasBall") ~= true then
+	if player:GetAttribute("HasBall") ~= true or player:GetAttribute("InMenu") == true then
 		return Enum.ContextActionResult.Pass
 	end
 	if state == Enum.UserInputState.Begin then
@@ -99,6 +99,9 @@ local function onShoot(_: string, state: Enum.UserInputState, _input: InputObjec
 end
 
 local function onSteal(_: string, state: Enum.UserInputState, _input: InputObject): Enum.ContextActionResult
+	if player:GetAttribute("InMenu") == true then
+		return Enum.ContextActionResult.Pass
+	end
 	if state == Enum.UserInputState.Begin then
 		stealRemote:FireServer()
 	end

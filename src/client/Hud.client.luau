@@ -9,7 +9,6 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local LNBP = require(Shared:WaitForChild("Teams"))
 local remotes = ReplicatedStorage:WaitForChild("Remotes")
 local match = ReplicatedStorage:WaitForChild("Match")
-local selectTeam = remotes:WaitForChild("SelectTeam") :: RemoteFunction
 local announceRemote = remotes:WaitForChild("Announce") :: RemoteEvent
 
 local player = Players.LocalPlayer
@@ -152,116 +151,30 @@ announceRemote.OnClientEvent:Connect(function(text: string, color: Color3)
 end)
 
 -------------------------------------------------------------------------------
--- Menú de equipos
+-- Botón para abrir el menú principal (Menu.client.luau)
 -------------------------------------------------------------------------------
-local menu = Instance.new("Frame")
-menu.Name = "ElegirEquipo"
-menu.AnchorPoint = Vector2.new(0.5, 0.5)
-menu.Position = UDim2.fromScale(0.5, 0.55)
-menu.Size = UDim2.fromOffset(620, 430)
-menu.BackgroundColor3 = Color3.fromRGB(15, 18, 28)
-menu.BackgroundTransparency = 0.05
-menu.Parent = gui
-corner(menu, 14)
-
-local sizeLimit = Instance.new("UISizeConstraint")
-sizeLimit.MaxSize = Vector2.new(620, 430)
-sizeLimit.Parent = menu
-menu.Size = UDim2.new(0.92, 0, 0.7, 0)
-
-label({
-	Position = UDim2.fromScale(0.04, 0.03),
-	Size = UDim2.fromScale(0.92, 0.09),
-	Text = "Elige tu equipo de la LNBP",
-	Font = Enum.Font.GothamBlack,
-}, menu)
-
-local message = label({
-	Position = UDim2.fromScale(0.04, 0.12),
-	Size = UDim2.fromScale(0.92, 0.06),
-	Text = "El primer equipo elegido es Local y el segundo Visitante.",
-	Font = Enum.Font.Gotham,
-	TextColor3 = Color3.fromRGB(200, 200, 210),
-}, menu)
-
-local list = Instance.new("ScrollingFrame")
-list.Position = UDim2.fromScale(0.04, 0.2)
-list.Size = UDim2.fromScale(0.92, 0.76)
-list.BackgroundTransparency = 1
-list.BorderSizePixel = 0
-list.ScrollBarThickness = 6
-list.AutomaticCanvasSize = Enum.AutomaticSize.Y
-list.CanvasSize = UDim2.new()
-list.Parent = menu
-
-local grid = Instance.new("UIGridLayout")
-grid.CellSize = UDim2.new(0.48, 0, 0, 56)
-grid.CellPadding = UDim2.new(0.02, 0, 0, 8)
-grid.SortOrder = Enum.SortOrder.LayoutOrder
-grid.Parent = list
-
-for index, info in LNBP.list do
-	local button = Instance.new("TextButton")
-	button.Name = info.id
-	button.LayoutOrder = index
-	button.Text = ""
-	button.AutoButtonColor = true
-	button.BackgroundColor3 = info.primary
-	button.Parent = list
-	corner(button, 8)
-
-	local stripe = Instance.new("Frame")
-	stripe.Size = UDim2.new(0, 10, 1, 0)
-	stripe.BackgroundColor3 = info.secondary
-	stripe.BorderSizePixel = 0
-	stripe.Parent = button
-	corner(stripe, 8)
-
-	local fg = textColorFor(info.primary)
-	label({
-		Position = UDim2.new(0, 18, 0.08, 0),
-		Size = UDim2.new(1, -24, 0.5, 0),
-		Text = info.name,
-		Font = Enum.Font.GothamBlack,
-		TextColor3 = fg,
-		TextXAlignment = Enum.TextXAlignment.Left,
-	}, button)
-	label({
-		Position = UDim2.new(0, 18, 0.58, 0),
-		Size = UDim2.new(1, -24, 0.34, 0),
-		Text = info.city,
-		Font = Enum.Font.Gotham,
-		TextColor3 = fg,
-		TextXAlignment = Enum.TextXAlignment.Left,
-	}, button)
-
-	button.Activated:Connect(function()
-		local ok, result = selectTeam:InvokeServer(info.id)
-		message.Text = result
-		message.TextColor3 = if ok then Color3.fromRGB(120, 230, 140) else Color3.fromRGB(255, 120, 120)
-		if ok then
-			task.wait(0.6)
-			menu.Visible = false
-		end
-	end)
-end
-
--- Botón para volver a abrir el menú
-local toggle = Instance.new("TextButton")
-toggle.Name = "CambiarEquipo"
-toggle.AnchorPoint = Vector2.new(1, 0)
-toggle.Position = UDim2.new(1, -12, 0, 84)
-toggle.Size = UDim2.fromOffset(150, 36)
-toggle.BackgroundColor3 = Color3.fromRGB(15, 18, 28)
-toggle.TextColor3 = Color3.new(1, 1, 1)
-toggle.Font = Enum.Font.GothamBold
-toggle.TextScaled = true
-toggle.Text = "Cambiar equipo"
-toggle.Parent = gui
-corner(toggle, 8)
-toggle.Activated:Connect(function()
-	menu.Visible = not menu.Visible
+local menuButton = Instance.new("TextButton")
+menuButton.Name = "AbrirMenu"
+menuButton.AnchorPoint = Vector2.new(1, 0)
+menuButton.Position = UDim2.new(1, -12, 0, 84)
+menuButton.Size = UDim2.fromOffset(110, 36)
+menuButton.BackgroundColor3 = Color3.fromRGB(15, 18, 28)
+menuButton.TextColor3 = Color3.new(1, 1, 1)
+menuButton.Font = Enum.Font.GothamBold
+menuButton.TextScaled = true
+menuButton.Text = "Menú"
+menuButton.Parent = gui
+corner(menuButton, 8)
+menuButton.Activated:Connect(function()
+	player:SetAttribute("InMenu", true)
 end)
+
+-- El HUD se oculta mientras el menú principal está abierto.
+local function syncVisibility()
+	gui.Enabled = player:GetAttribute("InMenu") ~= true
+end
+player:GetAttributeChangedSignal("InMenu"):Connect(syncVisibility)
+syncVisibility()
 
 -- Ayuda de controles
 label({
