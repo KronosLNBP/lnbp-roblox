@@ -27,6 +27,13 @@ medidas FIBA, los aros, el balón, el marcador y el menú de equipos.
   Benito Juárez (Cancún). Cada una cambia colores del piso, gradas, muros y
   letreros, y el tamaño de las gradas va según su aforo. Si nadie elige sede,
   se juega en la casa del equipo local. Se editan en `src/shared/Venues.luau`.
+- **Modo Calle** (basket callejero arcade, diseño propio): cancha urbana al
+  aire libre con asfalto, reja, murales de grafiti y luces de neón. Barrio
+  Norte contra barrio Sur, a 21 puntos (1 adentro, 2 desde fuera del arco).
+  Con **Q** (Y en control, botón *Finta* en celular) haces fintas que te dan
+  velocidad y sientan al rival que esté cerca. Las fintas y canastas llenan el
+  medidor de **estilo**; al llenarlo quedas *en fuego* y tu siguiente tiro es
+  perfecto y vale doble. La cámara se abre más en este modo.
 - **Práctica**: una cancha aparte con balones propios que cuenta aciertos,
   porcentaje y racha.
 - **Estadísticas**: de carrera (partidos, ganados, puntos, triples, robos,

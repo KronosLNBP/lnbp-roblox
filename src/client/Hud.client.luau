@@ -245,7 +245,7 @@ end)
 local function refreshPractice()
 	local inPractice = player:GetAttribute("Mode") == "Practica"
 	practice.Visible = inPractice
-	board.Visible = not inPractice
+	board.Visible = not inPractice and player:GetAttribute("Mode") ~= "Calle"
 	local made = (player:GetAttribute("SesionAciertos") :: number?) or 0
 	local shots = (player:GetAttribute("SesionTiros") :: number?) or 0
 	local streak = (player:GetAttribute("Racha") :: number?) or 0
@@ -258,3 +258,113 @@ player.AttributeChanged:Connect(function(name)
 	end
 end)
 refreshPractice()
+
+-------------------------------------------------------------------------------
+-- Panel del Modo Calle: marcador a 21 y medidor de estilo
+-------------------------------------------------------------------------------
+local streetState = ReplicatedStorage:WaitForChild("Calle")
+local NEON_GREEN = Color3.fromRGB(57, 255, 20)
+local NEON_PINK = Color3.fromRGB(255, 0, 170)
+
+local streetPanel = Instance.new("Frame")
+streetPanel.Name = "Calle"
+streetPanel.AnchorPoint = Vector2.new(0.5, 0)
+streetPanel.Position = UDim2.new(0.5, 0, 0, 10)
+streetPanel.Size = UDim2.fromOffset(440, 66)
+streetPanel.BackgroundColor3 = Color3.fromRGB(10, 10, 14)
+streetPanel.BackgroundTransparency = 0.05
+streetPanel.Rotation = -1.5
+streetPanel.Visible = false
+streetPanel.Parent = gui
+corner(streetPanel, 6)
+local streetStroke = Instance.new("UIStroke")
+streetStroke.Color = Color3.fromRGB(0, 230, 255)
+streetStroke.Thickness = 2
+streetStroke.Parent = streetPanel
+
+local norteLabel = label({
+	Position = UDim2.fromScale(0.03, 0.08),
+	Size = UDim2.fromScale(0.36, 0.84),
+	Text = "NORTE 0",
+	Font = Enum.Font.PermanentMarker,
+	TextColor3 = NEON_GREEN,
+	TextXAlignment = Enum.TextXAlignment.Left,
+}, streetPanel)
+local surLabel = label({
+	Position = UDim2.fromScale(0.61, 0.08),
+	Size = UDim2.fromScale(0.36, 0.84),
+	Text = "0 SUR",
+	Font = Enum.Font.PermanentMarker,
+	TextColor3 = NEON_PINK,
+	TextXAlignment = Enum.TextXAlignment.Right,
+}, streetPanel)
+label({
+	Position = UDim2.fromScale(0.39, 0.15),
+	Size = UDim2.fromScale(0.22, 0.7),
+	Text = "A 21",
+	Font = Enum.Font.PermanentMarker,
+	TextColor3 = Color3.fromRGB(255, 230, 0),
+}, streetPanel)
+
+-- Medidor de estilo
+local styleFrame = Instance.new("Frame")
+styleFrame.Name = "Estilo"
+styleFrame.AnchorPoint = Vector2.new(0, 1)
+styleFrame.Position = UDim2.new(0, 16, 1, -90)
+styleFrame.Size = UDim2.fromOffset(240, 46)
+styleFrame.BackgroundTransparency = 1
+styleFrame.Visible = false
+styleFrame.Parent = gui
+local styleTitle = label({
+	Size = UDim2.new(1, 0, 0, 20),
+	Text = "ESTILO",
+	Font = Enum.Font.PermanentMarker,
+	TextColor3 = Color3.fromRGB(255, 230, 0),
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextStrokeTransparency = 0.3,
+}, styleFrame)
+local styleBar = Instance.new("Frame")
+styleBar.Position = UDim2.new(0, 0, 0, 24)
+styleBar.Size = UDim2.new(1, 0, 0, 18)
+styleBar.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
+styleBar.Rotation = -2
+styleBar.Parent = styleFrame
+corner(styleBar, 4)
+local styleFill = Instance.new("Frame")
+styleFill.Size = UDim2.fromScale(0, 1)
+styleFill.BackgroundColor3 = Color3.fromRGB(0, 230, 255)
+styleFill.BorderSizePixel = 0
+styleFill.Parent = styleBar
+corner(styleFill, 4)
+local styleGradient = Instance.new("UIGradient")
+styleGradient.Color = ColorSequence.new(Color3.fromRGB(0, 230, 255), Color3.fromRGB(255, 0, 170))
+styleGradient.Parent = styleFill
+
+local function refreshStreet()
+	local inStreet = player:GetAttribute("Mode") == "Calle"
+	streetPanel.Visible = inStreet
+	styleFrame.Visible = inStreet
+	if inStreet then
+		board.Visible = false
+	elseif player:GetAttribute("Mode") ~= "Practica" then
+		board.Visible = true
+	end
+	norteLabel.Text = "NORTE " .. tostring(streetState:GetAttribute("NorteScore") or 0)
+	surLabel.Text = tostring(streetState:GetAttribute("SurScore") or 0) .. " SUR"
+	local side = player:GetAttribute("CalleSide")
+	streetStroke.Color = if side == "Norte" then NEON_GREEN elseif side == "Sur" then NEON_PINK else Color3.fromRGB(0, 230, 255)
+	local style = (player:GetAttribute("Estilo") :: number?) or 0
+	local onFire = player:GetAttribute("Fuego") == true
+	TweenService:Create(styleFill, TweenInfo.new(0.25), { Size = UDim2.fromScale(if onFire then 1 else style / 100, 1) }):Play()
+	styleGradient.Color = if onFire
+		then ColorSequence.new(Color3.fromRGB(255, 200, 0), Color3.fromRGB(255, 40, 0))
+		else ColorSequence.new(Color3.fromRGB(0, 230, 255), Color3.fromRGB(255, 0, 170))
+	styleTitle.Text = if onFire then "¡EN FUEGO!" else "ESTILO  (Q = finta)"
+end
+streetState.AttributeChanged:Connect(refreshStreet)
+player.AttributeChanged:Connect(function(name)
+	if name == "Mode" or name == "CalleSide" or name == "Estilo" or name == "Fuego" then
+		refreshStreet()
+	end
+end)
+refreshStreet()

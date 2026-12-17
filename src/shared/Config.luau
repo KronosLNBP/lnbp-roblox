@@ -43,6 +43,17 @@ local Config = {
 	PRACTICE_OFFSET = Vector3.new(0, 0, 260),
 	PRACTICE_BALLS = 4,
 
+	-- Modo Calle: cancha urbana, barrios Norte y Sur, a 21 puntos
+	STREET_OFFSET = Vector3.new(-320, 0, 0),
+	STREET_TARGET = 21,
+	TRICK_COOLDOWN = 1.2,
+	TRICK_SPEED = 28,
+	TRICK_DURATION = 0.9,
+	TRICK_STYLE = 18,
+	TRICK_SHAKE_RANGE = 7,
+	TRICK_STUN = 0.9,
+	BASKET_STYLE = 25,
+
 	-- Sonido. Pon aquí el ID de una pista de audio del Creator Store
 	-- (por ejemplo "rbxassetid://1234567890") para tener música de fondo.
 	MUSIC_ID = "",

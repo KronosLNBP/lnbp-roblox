@@ -10,6 +10,8 @@ local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Co
 local remotes = ReplicatedStorage:WaitForChild("Remotes")
 local shootRemote = remotes:WaitForChild("Shoot") :: RemoteEvent
 local stealRemote = remotes:WaitForChild("Steal") :: RemoteEvent
+local trickRemote = remotes:WaitForChild("Trick") :: RemoteEvent
+local TweenService = game:GetService("TweenService")
 
 local player = Players.LocalPlayer
 local FILL_TIME = 0.9 -- segundos para llenar la barra
@@ -76,8 +78,13 @@ RunService.RenderStepped:Connect(function()
 	if not hasBall then
 		charging = false
 	end
+	local onFire = player:GetAttribute("Fuego") == true and player:GetAttribute("Mode") == "Calle"
 	fill.Size = UDim2.fromScale(if charging then currentPower() else 0, 1)
-	hint.Text = if charging then "¡Suelta en lo verde!" else "Mantén para tirar"
+	fill.BackgroundColor3 = if onFire then Color3.fromRGB(255, 90, 0) else Color3.fromRGB(255, 200, 40)
+	hint.Text = if onFire
+		then "¡TIRO DE FUEGO! Suelta cuando quieras"
+		elseif charging then "¡Suelta en lo verde!"
+		else "Mantén para tirar"
 end)
 
 local function onShoot(_: string, state: Enum.UserInputState, _input: InputObject): Enum.ContextActionResult
@@ -113,5 +120,69 @@ ContextActionService:SetTitle("LNBP_Tirar", "Tirar")
 ContextActionService:SetPosition("LNBP_Tirar", UDim2.new(1, -150, 1, -160))
 
 ContextActionService:BindAction("LNBP_Robar", onSteal, true, Enum.KeyCode.E, Enum.KeyCode.ButtonX)
+
+-------------------------------------------------------------------------------
+-- Modo Calle: fintas y cámara más dinámica
+-------------------------------------------------------------------------------
+local camera = workspace.CurrentCamera
+local BASE_FOV = 70
+local STREET_FOV = 80
+
+local function inStreet(): boolean
+	return player:GetAttribute("Mode") == "Calle" and player:GetAttribute("InMenu") ~= true
+end
+
+local function fovPulse()
+	camera.FieldOfView = STREET_FOV + 12
+	TweenService:Create(camera, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		FieldOfView = STREET_FOV,
+	}):Play()
+end
+
+local trickIndex = 0
+local function onTrick(_: string, state: Enum.UserInputState, _input: InputObject): Enum.ContextActionResult
+	if not inStreet() or player:GetAttribute("HasBall") ~= true then
+		return Enum.ContextActionResult.Pass
+	end
+	if state == Enum.UserInputState.Begin then
+		trickIndex += 1
+		trickRemote:FireServer(if trickIndex % 2 == 0 then "giro" else "cruce")
+		fovPulse()
+	end
+	return Enum.ContextActionResult.Sink
+end
+
+ContextActionService:BindAction("LNBP_Finta", onTrick, true, Enum.KeyCode.Q, Enum.KeyCode.ButtonY)
+ContextActionService:SetTitle("LNBP_Finta", "Finta")
+ContextActionService:SetPosition("LNBP_Finta", UDim2.new(1, -230, 1, -180))
+
+local function syncFov()
+	if player:GetAttribute("InMenu") == true then
+		return
+	end
+	local target = if inStreet() then STREET_FOV else BASE_FOV
+	TweenService:Create(camera, TweenInfo.new(0.6), { FieldOfView = target }):Play()
+end
+player:GetAttributeChangedSignal("Mode"):Connect(syncFov)
+player:GetAttributeChangedSignal("InMenu"):Connect(syncFov)
+
+-- Giro visual del personaje en cada finta propia.
+player:GetAttributeChangedSignal("UltimaFinta"):Connect(function()
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not root then
+		return
+	end
+	local spin = 0
+	local connection: RBXScriptConnection
+	connection = RunService.RenderStepped:Connect(function(dt)
+		spin += dt * 4
+		if spin >= 1 or not root.Parent then
+			connection:Disconnect()
+			return
+		end
+		root.CFrame *= CFrame.Angles(0, dt * 4 * math.pi * 2, 0)
+	end)
+end)
 ContextActionService:SetTitle("LNBP_Robar", "Robar")
 ContextActionService:SetPosition("LNBP_Robar", UDim2.new(1, -230, 1, -100))

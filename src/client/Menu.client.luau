@@ -147,7 +147,7 @@ local home = page("Inicio")
 local column = new("Frame", {
 	Position = UDim2.new(0, 48, 0.5, 0),
 	AnchorPoint = Vector2.new(0, 0.5),
-	Size = UDim2.new(0.34, 0, 0, 560),
+	Size = UDim2.new(0.34, 0, 0, 610),
 	BackgroundTransparency = 1,
 }, home)
 new("UISizeConstraint", { MinSize = Vector2.new(260, 0), MaxSize = Vector2.new(420, math.huge) }, column)
@@ -169,7 +169,7 @@ text({
 
 local buttons = new("Frame", {
 	Position = UDim2.new(0, 0, 0, 180),
-	Size = UDim2.new(1, 0, 0, 380),
+	Size = UDim2.new(1, 0, 0, 430),
 	BackgroundTransparency = 1,
 }, column)
 new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, buttons)
@@ -181,12 +181,21 @@ local function menuButton(label: string, primary: boolean, order: number): TextB
 	return b
 end
 local playButton = menuButton("JUGAR", true, 1)
-local practiceButton = menuButton("PRÁCTICA", false, 2)
-local teamButton = menuButton("ELEGIR EQUIPO", false, 3)
-local venueButton = menuButton("SEDES", false, 4)
-local statsButton = menuButton("ESTADÍSTICAS", false, 5)
-local settingsButton = menuButton("AJUSTES", false, 6)
-local howButton = menuButton("CÓMO JUGAR", false, 7)
+local streetButton = menuButton("MODO CALLE", false, 2)
+streetButton.Font = Enum.Font.PermanentMarker
+streetButton.BackgroundColor3 = Color3.fromRGB(10, 10, 14)
+streetButton.TextColor3 = Color3.fromRGB(57, 255, 20)
+local streetStroke = streetButton:FindFirstChildOfClass("UIStroke")
+if streetStroke then
+	streetStroke.Color = Color3.fromRGB(255, 0, 170)
+	streetStroke.Thickness = 2
+end
+local practiceButton = menuButton("PRÁCTICA", false, 3)
+local teamButton = menuButton("ELEGIR EQUIPO", false, 4)
+local venueButton = menuButton("SEDES", false, 5)
+local statsButton = menuButton("ESTADÍSTICAS", false, 6)
+local settingsButton = menuButton("AJUSTES", false, 7)
+local howButton = menuButton("CÓMO JUGAR", false, 8)
 
 -- Tarjeta del partido actual
 local matchCard = new("Frame", {
@@ -476,12 +485,12 @@ local howPage = page("ComoJugar")
 local howPanel = new("Frame", {
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.fromScale(0.5, 0.5),
-	Size = UDim2.fromScale(0.9, 0.85),
+	Size = UDim2.fromScale(0.9, 0.9),
 	BackgroundColor3 = BG,
 	BackgroundTransparency = 0.05,
 }, howPage)
 corner(howPanel, 16)
-new("UISizeConstraint", { MaxSize = Vector2.new(640, 580) }, howPanel)
+new("UISizeConstraint", { MaxSize = Vector2.new(680, 640) }, howPanel)
 new("UIPadding", {
 	PaddingTop = UDim.new(0, 24),
 	PaddingBottom = UDim.new(0, 24),
@@ -497,6 +506,7 @@ local rows = {
 	{ "Robar", "Pulsa E (o X) junto a un rival que tenga el balón." },
 	{ "Partido", "4 cuartos de 3 minutos. Gana quien anote más." },
 	{ "Práctica", "Cancha aparte con balones para ti. Cuenta tus aciertos." },
+	{ "Modo Calle", "Norte vs Sur a 21. Q (o Y) = finta; llena el estilo para el tiro de fuego." },
 }
 local list = new("Frame", {
 	Position = UDim2.new(0, 0, 0, 56),
@@ -931,8 +941,9 @@ local function hasTeam(): boolean
 end
 
 local function refreshHome()
-	playButton.Text = if hasTeam() and player:GetAttribute("Mode") ~= "Practica" then "CONTINUAR" else "JUGAR"
+	playButton.Text = if hasTeam() and player:GetAttribute("Mode") == "Partido" then "CONTINUAR" else "JUGAR"
 	practiceButton.Text = if player:GetAttribute("Mode") == "Practica" then "SEGUIR PRACTICANDO" else "PRÁCTICA"
+	streetButton.Text = if player:GetAttribute("Mode") == "Calle" then "SEGUIR EN LA CALLE" else "MODO CALLE"
 	refreshMatchCard()
 end
 
@@ -977,7 +988,7 @@ local function inPractice(): boolean
 end
 
 playButton.Activated:Connect(function()
-	if inPractice() then
+	if inPractice() or player:GetAttribute("Mode") == "Calle" then
 		setMode:InvokeServer("Partido")
 	end
 	if hasTeam() then
@@ -985,6 +996,12 @@ playButton.Activated:Connect(function()
 	else
 		openTeams()
 	end
+end)
+streetButton.Activated:Connect(function()
+	streetButton.Text = "..."
+	setMode:InvokeServer("Calle")
+	streetButton.Text = "MODO CALLE"
+	closeMenu()
 end)
 practiceButton.Activated:Connect(function()
 	practiceButton.Text = "..."

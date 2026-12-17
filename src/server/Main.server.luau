@@ -16,11 +16,13 @@ local Court = require(script.Parent.Court)
 local Stats = require(script.Parent.Stats)
 
 type Side = "Home" | "Away"
-type Mode = "Partido" | "Practica"
+type Mode = "Partido" | "Practica" | "Calle"
+type StreetSide = "Norte" | "Sur"
 type Hoop = Court.Hoop
 
 local MAIN_COURT = "CanchaLNBP"
 local PRACTICE_COURT = "CanchaPractica"
+local STREET_COURT = "CanchaCalle"
 
 -------------------------------------------------------------------------------
 -- Remotos y estado compartido
@@ -40,6 +42,7 @@ local setModeRemote = remote("RemoteFunction", "SetMode") :: RemoteFunction
 local selectVenueRemote = remote("RemoteFunction", "SelectVenue") :: RemoteFunction
 local shootRemote = remote("RemoteEvent", "Shoot") :: RemoteEvent
 local stealRemote = remote("RemoteEvent", "Steal") :: RemoteEvent
+local trickRemote = remote("RemoteEvent", "Trick") :: RemoteEvent
 local announceRemote = remote("RemoteEvent", "Announce") :: RemoteEvent
 local sfxRemote = remote("RemoteEvent", "Sfx") :: RemoteEvent
 local settingRemote = remote("RemoteEvent", "SaveSetting") :: RemoteEvent
@@ -57,6 +60,14 @@ match:SetAttribute("Status", "Esperando")
 match:SetAttribute("VenueId", Venues.default.id)
 match.Parent = ReplicatedStorage
 
+-- Marcador del Modo Calle (a 21 puntos)
+local street = Instance.new("Configuration")
+street.Name = "Calle"
+street:SetAttribute("NorteScore", 0)
+street:SetAttribute("SurScore", 0)
+street:SetAttribute("Target", Config.STREET_TARGET)
+street.Parent = ReplicatedStorage
+
 local function announce(text: string, color: Color3?)
 	announceRemote:FireAllClients(text, color or Color3.new(1, 1, 1))
 end
@@ -70,6 +81,7 @@ end
 -------------------------------------------------------------------------------
 local matchHoops: { Hoop } = Court.build(MAIN_COURT, Vector3.zero, Venues.default)
 local practiceHoops: { Hoop } = Court.build(PRACTICE_COURT, Config.PRACTICE_OFFSET, nil)
+local streetHoops: { Hoop } = Court.buildStreet(STREET_COURT, Config.STREET_OFFSET)
 
 -------------------------------------------------------------------------------
 -- Equipos
@@ -93,7 +105,12 @@ local function getSide(player: Player): Side?
 end
 
 local function getMode(player: Player): Mode
-	return if player:GetAttribute("Mode") == "Practica" then "Practica" else "Partido"
+	local mode = player:GetAttribute("Mode")
+	return if mode == "Practica" then "Practica" elseif mode == "Calle" then "Calle" else "Partido"
+end
+
+local function getStreetSide(player: Player): StreetSide?
+	return player:GetAttribute("CalleSide") :: StreetSide?
 end
 
 local function playersOnSide(side: Side): number
@@ -136,13 +153,21 @@ end
 
 local function dressCharacter(player: Player)
 	local character = player.Character
-	local side = getSide(player)
-	if not character or not side then
+	if not character then
 		return
 	end
-	local info = LNBP.get(sideTeamId(side))
-	if not info then
-		return
+	local primary: Color3, secondary: Color3
+	local streetSide = getStreetSide(player)
+	if getMode(player) == "Calle" and streetSide then
+		primary = Court.STREET_COLORS[streetSide]
+		secondary = Color3.fromRGB(25, 25, 28)
+	else
+		local side = getSide(player)
+		local info = side and LNBP.get(sideTeamId(side))
+		if not info then
+			return
+		end
+		primary, secondary = info.primary, info.secondary
 	end
 	for _, child in character:GetChildren() do
 		if child:IsA("Shirt") or child:IsA("Pants") or child:IsA("ShirtGraphic") then
@@ -155,9 +180,9 @@ local function dressCharacter(player: Player)
 		colors.Parent = character
 	end
 	assert(colors)
-	colors.TorsoColor3 = info.primary
-	colors.LeftLegColor3 = info.secondary
-	colors.RightLegColor3 = info.secondary
+	colors.TorsoColor3 = primary
+	colors.LeftLegColor3 = secondary
+	colors.RightLegColor3 = secondary
 end
 
 local function teleport(player: Player, position: Vector3)
@@ -169,6 +194,7 @@ end
 
 local MAIN_SPAWN = Vector3.new(0, 0, -(Config.COURT_WIDTH / 2 + 3))
 local PRACTICE_SPAWN = Config.PRACTICE_OFFSET + Vector3.new(0, 0, -(Config.COURT_WIDTH / 2 + 3))
+local STREET_SPAWN = Config.STREET_OFFSET + Vector3.new(0, 0, Config.COURT_WIDTH / 2 + 6)
 
 -------------------------------------------------------------------------------
 -- Balones
@@ -179,7 +205,7 @@ pcall(function()
 end)
 PhysicsService:CollisionGroupSetCollidable("Balon", "Jugadores", false)
 
-type ShotInfo = { side: Side?, player: Player, points: number, time: number }
+type ShotInfo = { side: Side?, player: Player, points: number, time: number, fire: boolean }
 
 type Ball = {
 	part: Part,
@@ -228,13 +254,21 @@ local function makeBall(mode: Mode, home: Vector3, center: Vector3): Ball
 end
 
 local matchBall = makeBall("Partido", Vector3.new(0, 6, 0), Vector3.zero)
+local streetBall = makeBall("Calle", Config.STREET_OFFSET + Vector3.new(0, 6, 0), Config.STREET_OFFSET)
 for i = 1, Config.PRACTICE_BALLS do
 	local x = (i - (Config.PRACTICE_BALLS + 1) / 2) * 8
 	makeBall("Practica", Config.PRACTICE_OFFSET + Vector3.new(x, 4, 0), Config.PRACTICE_OFFSET)
 end
 
 local function hoopsFor(ball: Ball): { Hoop }
-	return if ball.mode == "Partido" then matchHoops else practiceHoops
+	return if ball.mode == "Partido" then matchHoops elseif ball.mode == "Calle" then streetHoops else practiceHoops
+end
+
+local function clearFire(ball: Ball)
+	local fire = ball.part:FindFirstChild("Fuego")
+	if fire then
+		fire:Destroy()
+	end
 end
 
 local function releaseBall(ball: Ball)
@@ -334,24 +368,52 @@ end
 -------------------------------------------------------------------------------
 -- Modo (partido o práctica)
 -------------------------------------------------------------------------------
+local function streetCount(side: StreetSide): number
+	local n = 0
+	for _, p in Players:GetPlayers() do
+		if getMode(p) == "Calle" and getStreetSide(p) == side then
+			n += 1
+		end
+	end
+	return n
+end
+
 local function setMode(player: Player, mode: Mode)
 	if getMode(player) == mode then
 		return
 	end
 	dropHeld(player)
+	local wasStreet = getMode(player) == "Calle"
 	player:SetAttribute("Mode", mode)
+	if wasStreet then
+		player:SetAttribute("CalleSide", nil)
+		player:SetAttribute("Fuego", false)
+		player:SetAttribute("Estilo", 0)
+		local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+		if humanoid then
+			humanoid.WalkSpeed = 16
+		end
+	end
 	if mode == "Practica" then
 		player:SetAttribute("SesionTiros", 0)
 		player:SetAttribute("SesionAciertos", 0)
 		player:SetAttribute("Racha", 0)
 		teleport(player, PRACTICE_SPAWN)
+	elseif mode == "Calle" then
+		local side: StreetSide = if streetCount("Sur") < streetCount("Norte") then "Sur" else "Norte"
+		player:SetAttribute("CalleSide", side)
+		player:SetAttribute("Estilo", 0)
+		player:SetAttribute("Fuego", false)
+		teleport(player, STREET_SPAWN)
+		announce(player.DisplayName .. " llegó a la cancha de calle con el barrio " .. side, Court.STREET_COLORS[side])
 	else
 		teleport(player, MAIN_SPAWN)
 	end
+	dressCharacter(player)
 end
 
 setModeRemote.OnServerInvoke = function(player: Player, mode: any): boolean
-	if mode ~= "Partido" and mode ~= "Practica" then
+	if mode ~= "Partido" and mode ~= "Practica" and mode ~= "Calle" then
 		return false
 	end
 	setMode(player, mode)
@@ -475,23 +537,49 @@ shootRemote.OnServerEvent:Connect(function(player: Player, power: any)
 	local t = 0.55 + dist * 0.008
 	local velocity = (target - start - 0.5 * g * t * t) / t
 
+	-- Tiro de fuego (Modo Calle): siempre perfecto y vale doble.
+	local fire = ball.mode == "Calle" and player:GetAttribute("Fuego") == true
+	if fire then
+		power = Config.SHOT_SWEET_SPOT
+		player:SetAttribute("Fuego", false)
+		player:SetAttribute("Estilo", 0)
+	end
+
 	-- Error según qué tan lejos quedó la barra del punto ideal.
 	local err = power - Config.SHOT_SWEET_SPOT
 	local perfect = math.abs(err) <= 0.05
 	local rangeFactor = if perfect then 1 else 1 + err * 0.35
-	local spread = (if perfect then 0.004 else 0.02 + math.abs(err) * 0.08) + dist * 0.0004
+	local spread = if fire then 0 else (if perfect then 0.004 else 0.02 + math.abs(err) * 0.08) + dist * 0.0004
 	local angle = rng:NextNumber(-1, 1) * spread
 	local horizontal = Vector3.new(velocity.X, 0, velocity.Z) * rangeFactor
 	horizontal = CFrame.Angles(0, angle, 0):VectorToWorldSpace(horizontal)
 	velocity = Vector3.new(horizontal.X, velocity.Y, horizontal.Z)
 
-	local points = if dist > Config.THREE_POINT_RADIUS then 3 else 2
+	local outside = dist > Config.THREE_POINT_RADIUS
+	local points = if ball.mode == "Calle" then (if outside then 2 else 1) else (if outside then 3 else 2)
+	if fire then
+		points *= 2
+	end
 
 	releaseBall(ball)
 	humanoid.Jump = true
 	regrabBlock[player] = os.clock() + Config.REGRAB_COOLDOWN
 	ball.lastToucher = player
-	ball.lastShot = { side = getSide(player), player = player, points = points, time = os.clock() }
+	ball.lastShot = { side = getSide(player), player = player, points = points, time = os.clock(), fire = fire }
+	clearFire(ball)
+	if fire then
+		local flame = Instance.new("Fire")
+		flame.Name = "Fuego"
+		flame.Size = 4
+		flame.Heat = 12
+		flame.Parent = ball.part
+		task.delay(4, function()
+			if flame.Parent then
+				flame:Destroy()
+			end
+		end)
+		sfx("fuego", ball.part.Position)
+	end
 	ball.part.CFrame = CFrame.new(start)
 	ball.prevPos = start
 	ball.part.AssemblyLinearVelocity = velocity
@@ -500,6 +588,8 @@ shootRemote.OnServerEvent:Connect(function(player: Player, power: any)
 	if ball.mode == "Partido" then
 		Stats.add(player, "Tiros")
 		Stats.add(player, "PartidoTiros")
+	elseif ball.mode == "Calle" then
+		-- nada que contar
 	else
 		Stats.add(player, "PracticaTiros")
 		player:SetAttribute("SesionTiros", ((player:GetAttribute("SesionTiros") :: number?) or 0) + 1)
@@ -516,13 +606,27 @@ end)
 -------------------------------------------------------------------------------
 -- Robo de balón (solo en partido)
 -------------------------------------------------------------------------------
+local function areRivals(a: Player, b: Player): boolean
+	local mode = getMode(a)
+	if mode ~= getMode(b) then
+		return false
+	end
+	if mode == "Partido" then
+		return getSide(a) ~= nil and getSide(b) ~= nil and getSide(a) ~= getSide(b)
+	elseif mode == "Calle" then
+		return getStreetSide(a) ~= nil and getStreetSide(b) ~= nil and getStreetSide(a) ~= getStreetSide(b)
+	end
+	return false
+end
+
 stealRemote.OnServerEvent:Connect(function(player: Player)
-	local holder = matchBall.holder
-	local mySide = getSide(player)
-	if not holder or holder == player or not mySide or getMode(player) ~= "Partido" then
+	local mode = getMode(player)
+	if mode == "Practica" or (stealCooldown[player] or 0) > os.clock() then
 		return
 	end
-	if getSide(holder) == mySide or (stealCooldown[player] or 0) > os.clock() then
+	local targetBall = if mode == "Partido" then matchBall else streetBall
+	local holder = targetBall.holder
+	if not holder or holder == player or not areRivals(player, holder) then
 		return
 	end
 	stealCooldown[player] = os.clock() + Config.STEAL_COOLDOWN
@@ -536,13 +640,85 @@ stealRemote.OnServerEvent:Connect(function(player: Player)
 		return
 	end
 	if rng:NextNumber() < Config.STEAL_CHANCE then
-		giveBall(matchBall, player)
+		giveBall(targetBall, player)
 		regrabBlock[holder] = os.clock() + Config.REGRAB_COOLDOWN * 2
-		Stats.add(player, "Robos")
-		Stats.add(player, "PartidoRobos")
+		if mode == "Partido" then
+			Stats.add(player, "Robos")
+			Stats.add(player, "PartidoRobos")
+		end
 		sfx("robo", myRoot.Position)
 		announce("¡Robo de " .. player.DisplayName .. "!", Color3.fromRGB(255, 220, 80))
 	end
+end)
+
+local function addStyle(player: Player, amount: number)
+	if getMode(player) ~= "Calle" or player:GetAttribute("Fuego") == true then
+		return
+	end
+	local style = math.min(100, ((player:GetAttribute("Estilo") :: number?) or 0) + amount)
+	player:SetAttribute("Estilo", style)
+	if style >= 100 then
+		player:SetAttribute("Fuego", true)
+		announce("¡" .. player.DisplayName .. " está EN FUEGO! Su próximo tiro vale doble", Color3.fromRGB(255, 140, 0))
+	end
+end
+
+-------------------------------------------------------------------------------
+-- Fintas (Modo Calle): velocidad, estilo y rivales que se caen
+-------------------------------------------------------------------------------
+local trickCooldown: { [Player]: number } = {}
+local stunnedUntil: { [Player]: number } = {}
+
+local function rootOf(p: Player): BasePart?
+	local c = p.Character
+	return c and c:FindFirstChild("HumanoidRootPart") :: BasePart?
+end
+
+trickRemote.OnServerEvent:Connect(function(player: Player, trickName: any)
+	if getMode(player) ~= "Calle" or heldBall[player] ~= streetBall then
+		return
+	end
+	if (trickCooldown[player] or 0) > os.clock() or (stunnedUntil[player] or 0) > os.clock() then
+		return
+	end
+	trickCooldown[player] = os.clock() + Config.TRICK_COOLDOWN
+	local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+	local root = rootOf(player)
+	if not humanoid or not root then
+		return
+	end
+	local name = if trickName == "giro" then "giro" else "cruce"
+	player:SetAttribute("UltimaFinta", name .. tostring(os.clock()))
+	humanoid.WalkSpeed = Config.TRICK_SPEED
+	task.delay(Config.TRICK_DURATION, function()
+		if humanoid.Parent and (stunnedUntil[player] or 0) <= os.clock() then
+			humanoid.WalkSpeed = 16
+		end
+	end)
+	sfx("finta", root.Position)
+
+	local style = Config.TRICK_STYLE
+	-- Rivales cerca se quedan clavados un momento.
+	for _, other in Players:GetPlayers() do
+		if other ~= player and areRivals(player, other) then
+			local otherRoot = rootOf(other)
+			local otherHumanoid = other.Character and other.Character:FindFirstChildOfClass("Humanoid")
+			if otherRoot and otherHumanoid and (otherRoot.Position - root.Position).Magnitude < Config.TRICK_SHAKE_RANGE then
+				stunnedUntil[other] = os.clock() + Config.TRICK_STUN
+				otherHumanoid.WalkSpeed = 0
+				otherHumanoid.Sit = true
+				task.delay(Config.TRICK_STUN, function()
+					if otherHumanoid.Parent then
+						otherHumanoid.WalkSpeed = 16
+						otherHumanoid.Sit = false
+					end
+				end)
+				style += 15
+				announce("¡" .. player.DisplayName .. " dejó sentado a " .. other.DisplayName .. "!", Color3.fromRGB(255, 230, 0))
+			end
+		end
+	end
+	addStyle(player, style)
 end)
 
 -------------------------------------------------------------------------------
@@ -575,10 +751,47 @@ local function addMatchScore(side: Side, points: number, scorer: Player?)
 	)
 end
 
+local streetResetting = false
+local function streetBasket(ball: Ball, shot: ShotInfo?)
+	local shooter = if shot then shot.player else ball.lastToucher
+	if not shooter or not shooter.Parent then
+		return
+	end
+	local side = getStreetSide(shooter)
+	if not side or streetResetting then
+		return
+	end
+	local points = if shot and os.clock() - shot.time < 6 then shot.points else 1
+	local key = side .. "Score"
+	local total = (street:GetAttribute(key) :: number) + points
+	street:SetAttribute(key, total)
+	addStyle(shooter, Config.BASKET_STYLE + points * 5)
+	local color = Court.STREET_COLORS[side]
+	local fireText = if shot and shot.fire then " ¡DE FUEGO!" else ""
+	announce(string.format("Calle: %s +%d%s (%s %d)", shooter.DisplayName, points, fireText, side, total), color)
+	if total >= Config.STREET_TARGET then
+		streetResetting = true
+		announce("¡Gana el barrio " .. side .. " " .. total .. "!", color)
+		sfx("chicharra", ball.part.Position)
+		task.delay(5, function()
+			street:SetAttribute("NorteScore", 0)
+			street:SetAttribute("SurScore", 0)
+			resetBall(streetBall)
+			streetResetting = false
+			announce("Calle: nuevo juego a " .. Config.STREET_TARGET)
+		end)
+	end
+end
+
 local function onBasket(ball: Ball, hoop: Hoop)
 	sfx("canasta", hoop.rimCenter)
 	local shot = ball.lastShot
 	ball.lastShot = nil
+	clearFire(ball)
+	if ball.mode == "Calle" then
+		streetBasket(ball, shot)
+		return
+	end
 	if ball.mode == "Practica" then
 		local shooter = if shot then shot.player else ball.lastToucher
 		if shooter and shooter.Parent then
@@ -626,6 +839,8 @@ local function canPickup(player: Player, ball: Ball): boolean
 	end
 	if ball.mode == "Partido" then
 		return getSide(player) ~= nil and getMode(player) == "Partido"
+	elseif ball.mode == "Calle" then
+		return getMode(player) == "Calle"
 	end
 	return getMode(player) == "Practica"
 end
@@ -713,6 +928,8 @@ Players.PlayerAdded:Connect(function(player)
 		dressCharacter(player)
 		if getMode(player) == "Practica" then
 			teleport(player, PRACTICE_SPAWN)
+		elseif getMode(player) == "Calle" then
+			teleport(player, STREET_SPAWN)
 		end
 	end)
 	Stats.load(player)
@@ -737,6 +954,8 @@ Players.PlayerRemoving:Connect(function(player)
 	dropHeld(player)
 	regrabBlock[player] = nil
 	stealCooldown[player] = nil
+	trickCooldown[player] = nil
+	stunnedUntil[player] = nil
 	local side = getSide(player)
 	player:SetAttribute("Side", nil)
 	if side and playersOnSide(side) == 0 then

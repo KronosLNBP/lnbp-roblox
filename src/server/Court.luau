@@ -442,6 +442,209 @@ function Court.build(name: string, offset: Vector3, venue: Venue?): { Hoop }
 	return hoops
 end
 
+local function setPaintStreet(hoops: { Hoop })
+	hoops[1].paint.Color = Color3.fromRGB(57, 255, 20)
+	hoops[1].paint.Material = Enum.Material.Neon
+	hoops[1].paint.Transparency = 0.6
+	hoops[2].paint.Color = Color3.fromRGB(255, 0, 170)
+	hoops[2].paint.Material = Enum.Material.Neon
+	hoops[2].paint.Transparency = 0.6
+end
+
+-------------------------------------------------------------------------------
+-- Cancha de calle (Modo Calle): asfalto, reja, murales y luces de neón.
+-------------------------------------------------------------------------------
+local NEON_GREEN = Color3.fromRGB(57, 255, 20)
+local NEON_PINK = Color3.fromRGB(255, 0, 170)
+local NEON_CYAN = Color3.fromRGB(0, 230, 255)
+local NEON_YELLOW = Color3.fromRGB(255, 230, 0)
+
+Court.STREET_COLORS = { Norte = NEON_GREEN, Sur = NEON_PINK }
+
+local function graffiti(parent: BasePart, face: Enum.NormalId, words: string, color: Color3, rotation: number?)
+	local gui = Instance.new("SurfaceGui")
+	gui.Face = face
+	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	gui.PixelsPerStud = 20
+	gui.LightInfluence = 0
+	gui.Parent = parent
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.fromScale(1, 1)
+	label.BackgroundTransparency = 1
+	label.TextScaled = true
+	label.Font = Enum.Font.PermanentMarker
+	label.Text = words
+	label.TextColor3 = color
+	label.TextStrokeColor3 = Color3.new(0, 0, 0)
+	label.TextStrokeTransparency = 0
+	label.Rotation = rotation or 0
+	label.Parent = gui
+end
+
+function Court.buildStreet(name: string, offset: Vector3): { Hoop }
+	local existing = workspace:FindFirstChild(name)
+	if existing then
+		existing:Destroy()
+	end
+	local model = Instance.new("Model")
+	model.Name = name
+
+	local fx, fz = L / 2 + 12, W / 2 + 12
+
+	-- Piso: asfalto alrededor y cancha pintada
+	part({
+		Name = "Asfalto",
+		Size = Vector3.new(L + 60, 2, W + 60),
+		CFrame = CFrame.new(0, -1.05, 0),
+		Color = Color3.fromRGB(42, 42, 46),
+		Material = Enum.Material.Asphalt,
+	}, model)
+	part({
+		Name = "CanchaPintada",
+		Size = Vector3.new(L + 6, 2, W + 6),
+		CFrame = CFrame.new(0, -1, 0),
+		Color = Color3.fromRGB(30, 60, 110),
+		Material = Enum.Material.Concrete,
+	}, model)
+	local center = part({
+		Name = "CentroCalle",
+		Size = Vector3.new(Config.CIRCLE_RADIUS * 1.6, 0.05, Config.CIRCLE_RADIUS * 1.6),
+		CFrame = CFrame.new(0, 0.03, 0),
+		Transparency = 1,
+		CanCollide = false,
+		CanQuery = false,
+		CanTouch = false,
+	}, model)
+	graffiti(center, Enum.NormalId.Top, "21", NEON_YELLOW, 90)
+
+	buildLines(model)
+	local hoops = { buildHoop(model, -1), buildHoop(model, 1) }
+	setPaintStreet(hoops)
+
+	-- Reja perimetral: postes, malla semitransparente y barandal
+	local fenceHeight = 14
+	local function fenceRun(a: Vector3, b: Vector3)
+		local len = (b - a).Magnitude
+		local mid = (a + b) / 2
+		local look = CFrame.lookAt(mid, b)
+		part({
+			Name = "Malla",
+			Size = Vector3.new(0.2, fenceHeight, len),
+			CFrame = look * CFrame.new(0, fenceHeight / 2, 0),
+			Color = Color3.fromRGB(150, 155, 160),
+			Material = Enum.Material.DiamondPlate,
+			Transparency = 0.75,
+		}, model)
+		part({
+			Name = "Barandal",
+			Size = Vector3.new(0.4, 0.4, len),
+			CFrame = look * CFrame.new(0, fenceHeight, 0),
+			Color = Color3.fromRGB(90, 95, 100),
+			Material = Enum.Material.Metal,
+		}, model)
+		part({
+			Name = "NeonReja",
+			Size = Vector3.new(0.3, 0.3, len),
+			CFrame = look * CFrame.new(0, 0.3, 0),
+			Color = NEON_CYAN,
+			Material = Enum.Material.Neon,
+			CanCollide = false,
+		}, model)
+		local posts = math.max(1, math.floor(len / 10))
+		for i = 0, posts do
+			local p = a:Lerp(b, i / posts)
+			part({
+				Name = "Poste",
+				Shape = Enum.PartType.Cylinder,
+				Size = Vector3.new(fenceHeight, 0.6, 0.6),
+				CFrame = CFrame.new(p + Vector3.new(0, fenceHeight / 2, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+				Color = Color3.fromRGB(80, 85, 90),
+				Material = Enum.Material.Metal,
+			}, model)
+		end
+	end
+	fenceRun(Vector3.new(-fx, 0, -fz), Vector3.new(fx, 0, -fz))
+	fenceRun(Vector3.new(-fx, 0, fz), Vector3.new(fx, 0, fz))
+	fenceRun(Vector3.new(-fx, 0, -fz), Vector3.new(-fx, 0, fz))
+	fenceRun(Vector3.new(fx, 0, -fz), Vector3.new(fx, 0, fz))
+
+	-- Muro de murales detrás de una banda
+	local wallZ = -(fz + 8)
+	local wall = part({
+		Name = "MuroMurales",
+		Size = Vector3.new(L + 30, 22, 2),
+		CFrame = CFrame.new(0, 11, wallZ),
+		Color = Color3.fromRGB(120, 60, 50),
+		Material = Enum.Material.Brick,
+	}, model)
+	wall.Name = "MuroMurales"
+	local murals = {
+		{ x = -40, w = 26, color = NEON_PINK, words = "LA CANCHA", text = NEON_YELLOW, rot = -4 },
+		{ x = -12, w = 22, color = NEON_CYAN, words = "LNBP CALLE", text = Color3.fromRGB(20, 20, 20), rot = 3 },
+		{ x = 14, w = 22, color = NEON_YELLOW, words = "NORTE vs SUR", text = NEON_PINK, rot = -2 },
+		{ x = 42, w = 26, color = NEON_GREEN, words = "A 21", text = Color3.fromRGB(20, 20, 20), rot = 5 },
+	}
+	for _, m in murals do
+		local panel = part({
+			Name = "Mural",
+			Size = Vector3.new(m.w, 14, 0.2),
+			CFrame = CFrame.new(m.x, 10, wallZ + 1.1) * CFrame.Angles(0, 0, math.rad(m.rot * 0.5)),
+			Color = m.color,
+			Material = Enum.Material.SmoothPlastic,
+			CanCollide = false,
+		}, model)
+		graffiti(panel, Enum.NormalId.Back, m.words, m.text, m.rot)
+	end
+
+	-- Postes de luz con lámpara de neón
+	for _, x in { -L / 3, 0, L / 3 } do
+		for _, sz in { -1, 1 } do
+			local z = sz * (fz + 3)
+			part({
+				Name = "PosteLuz",
+				Size = Vector3.new(0.8, 30, 0.8),
+				CFrame = CFrame.new(x, 15, z),
+				Color = Color3.fromRGB(40, 40, 45),
+				Material = Enum.Material.Metal,
+			}, model)
+			local lamp = part({
+				Name = "Lampara",
+				Size = Vector3.new(3, 0.6, 5),
+				CFrame = CFrame.new(x, 30, z - sz * 2),
+				Color = Color3.fromRGB(255, 240, 210),
+				Material = Enum.Material.Neon,
+				CanCollide = false,
+			}, model)
+			local light = Instance.new("SpotLight")
+			light.Face = Enum.NormalId.Bottom
+			light.Range = 50
+			light.Angle = 110
+			light.Brightness = 2.5
+			light.Color = Color3.fromRGB(255, 230, 190)
+			light.Parent = lamp
+		end
+	end
+
+	-- Bancas de cada barrio
+	for _, s in { -1, 1 } do
+		part({
+			Name = "Banca",
+			Size = Vector3.new(14, 1.5, 3),
+			CFrame = CFrame.new(s * L / 4, 0.75, fz - 3),
+			Color = if s == -1 then NEON_GREEN else NEON_PINK,
+			Material = Enum.Material.SmoothPlastic,
+		}, model)
+	end
+
+	model.WorldPivot = CFrame.identity
+	model:PivotTo(CFrame.new(offset))
+	for _, hoop in hoops do
+		hoop.rimCenter += offset
+	end
+	model.Parent = workspace
+	return hoops
+end
+
 function Court.setPaintColor(hoop: Hoop, color: Color3?)
 	hoop.paint.Color = color or WOOD_DARK
 end

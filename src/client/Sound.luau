@@ -11,8 +11,10 @@ local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Co
 
 local player = Players.LocalPlayer
 
-local SOUNDS: { [string]: { id: string, volume: number } } = {
+local SOUNDS: { [string]: { id: string, volume: number, speed: number? } } = {
 	canasta = { id = "rbxasset://sounds/swoosh.wav", volume = 1 },
+	finta = { id = "rbxasset://sounds/swoosh.wav", volume = 0.7, speed = 1.7 },
+	fuego = { id = "rbxasset://sounds/electronicpingshort.wav", volume = 1, speed = 0.6 },
 	robo = { id = "rbxasset://sounds/clickfast.wav", volume = 0.8 },
 	chicharra = { id = "rbxasset://sounds/electronicpingshort.wav", volume = 1 },
 	click = { id = "rbxasset://sounds/button.wav", volume = 0.6 },
@@ -65,6 +67,7 @@ function Sound.play(name: string, position: Vector3?)
 	local s = Instance.new("Sound")
 	s.SoundId = def.id
 	s.Volume = def.volume
+	s.PlaybackSpeed = def.speed or 1
 	s.SoundGroup = effects
 	if position then
 		local attachment = Instance.new("Attachment")
